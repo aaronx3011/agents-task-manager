@@ -487,15 +487,19 @@ needed for notifications across multiple ASGI workers.
 
 Owners can open **Voice agent** in desktop/mobile navigation, or
 `/?section=voice`. Hold **Push to talk** (or hold Space/Enter on the focused button), or type
-in the composer. Spoken replies can be muted or interrupted; starting to speak
-interrupts playback. Mention the project when asking the agent to create a task.
+in the composer. Spoken replies can be muted; holding push-to-talk again, End or
+Clear interrupts playback. Raw microphone levels never interrupt a reply, so
+speaker echo cannot cut it off. The transcript follows new messages only while
+you are at the bottom, so you can scroll up and read while a reply continues.
+Mention the project when asking the agent to create a task.
 Ask for a task's status to get a fresh coordinator lookup. Tool results invalidate
 the dashboard's task views. Conversation history is page-local and clears on
 navigation/reload; **Clear conversation** also stops capture and playback and revokes
 the backend conversation. Releasing the hold sends one voice turn; releasing outside
 the button, Escape, Cancel recording, focus loss or hiding the page discards it.
 Push-to-talk replaces automatic pause-to-send and **Send voice turn**; there is one
-voice send path. A hold interrupts spoken replies, and acoustic barge-in remains available.
+voice send path. A new hold interrupts spoken replies; automatic acoustic barge-in
+is disabled so speaker echo cannot cut a reply off.
 Hold for as long as you need; release inside to send exactly one turn, or cancel
 to discard it. There is no client-side recording cutoff. The backend keeps one
 generous abuse ceiling, configurable with `VOICE_MAX_CLIP_SECONDS` /
