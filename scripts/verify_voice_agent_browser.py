@@ -356,14 +356,14 @@ def main():
         # resumes following new entries.
         transcript = page.locator(".voice-transcript")
         assistants = page.locator(".voice-assistant").count()
-        transcript.evaluate(
-            "el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); }"
-        )
+        transcript.evaluate("el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); }")
         page.wait_for_timeout(100)
         assert transcript.evaluate("el => el.scrollTop") == 0
         page.get_by_label("Enable spoken replies").click()
         page.wait_for_timeout(300)
-        assert transcript.evaluate("el => el.scrollTop") == 0, "auto-scroll moved a scrolled-up transcript"
+        assert transcript.evaluate("el => el.scrollTop") == 0, (
+            "auto-scroll moved a scrolled-up transcript"
+        )
         page.get_by_label("Mute spoken replies").click()
         transcript.evaluate(
             "el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); }"
