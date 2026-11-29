@@ -17,7 +17,7 @@ import {
   sendMessage,
 } from "./chat-rooms";
 import type { Message, Participant, Room } from "./chat-rooms";
-import { Age, Empty, ErrorState, Loading, tone } from "./ui";
+import { Age, Avatar, Empty, ErrorState, Loading, tone } from "./ui";
 import "./chat-rooms.css";
 
 function errorText(error: unknown) {
@@ -36,6 +36,7 @@ function Bubble({ message }: { message: Message }) {
   return (
     <article className={`cr-bubble cr-${message.authorKind}`}>
       <header>
+        <Avatar name={label} small />
         <span className={`cr-speaker ${tone(label)}`}>{label}</span>
         {message.model && (
           <span className="cr-model" title={`${message.model.providerID}`}>
@@ -101,7 +102,12 @@ function ParticipantRail({
 
   return (
     <aside className="cr-rail" aria-label="Room participants">
-      <h2>Participants</h2>
+      <h2>
+        Participants <span className="cr-badge">{participants.length}</span>
+      </h2>
+      <p className="cr-hint">
+        One participant may act. Everyone else can only read.
+      </p>
       {participants.length === 0 && (
         <p className="muted">
           Add at least one participant before starting a turn.
@@ -128,9 +134,10 @@ function ParticipantRail({
             </div>
             <small>{participant.model?.modelID.split("/").pop()}</small>
             {participant.persona && (
-              <small className="muted">
-                {participant.persona.slice(0, 90)}
-              </small>
+              <details className="cr-persona">
+                <summary>Character</summary>
+                <p>{participant.persona}</p>
+              </details>
             )}
             <div className="cr-participant-actions" hidden={!canManage}>
               <button
@@ -146,7 +153,7 @@ function ParticipantRail({
                 title={participant.isMuted ? "Unmute" : "Mute"}
               >
                 {participant.isMuted ? <MicOff size={13} /> : <Mic size={13} />}
-                {participant.isMuted ? "Muted" : "Speaking"}
+                {participant.isMuted ? "Muted" : "Unmuted"}
               </button>
               {!participant.canAct && (
                 <button
@@ -178,68 +185,71 @@ function ParticipantRail({
         ))}
       </ul>
       {room.status === "open" && canManage && (
-        <form
-          className="cr-add-participant"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act(async () => {
-              await addParticipant(room.id, {
-                role,
-                persona,
-                model: { providerID: "fireworks", modelID: model },
-                canAct,
+        <details className="cr-setup">
+          <summary>Add a participant</summary>
+          <form
+            className="cr-add-participant"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void act(async () => {
+                await addParticipant(room.id, {
+                  role,
+                  persona,
+                  model: { providerID: "fireworks", modelID: model },
+                  canAct,
+                });
+                setRole("");
+                setPersona("");
+                setCanAct(false);
               });
-              setRole("");
-              setPersona("");
-              setCanAct(false);
-            });
-          }}
-        >
-          <h3>Add a role</h3>
-          <label>
-            Role
-            <input
-              maxLength={60}
-              onChange={(event) => setRole(event.target.value)}
-              placeholder="Architect"
-              required
-              value={role}
-            />
-          </label>
-          <label>
-            Character
-            <textarea
-              onChange={(event) => setPersona(event.target.value)}
-              placeholder="You weigh long-term maintainability over speed."
-              rows={3}
-              value={persona}
-            />
-          </label>
-          <label>
-            Model
-            <select
-              onChange={(event) => setModel(event.target.value)}
-              value={model}
-            >
-              {models.map((name) => (
-                <option key={name} value={name}>
-                  {name.split("/").pop()}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="cr-check">
-            <input
-              checked={canAct}
-              onChange={(event) => setCanAct(event.target.checked)}
-              type="checkbox"
-            />
-            May act (creates and changes things; at most one per room)
-          </label>
-          <button className="button" disabled={busy || !role || !model}>
-            Add participant
-          </button>
-        </form>
+            }}
+          >
+            <h3>Add a role</h3>
+            <label>
+              Role
+              <input
+                maxLength={60}
+                onChange={(event) => setRole(event.target.value)}
+                placeholder="Architect"
+                required
+                value={role}
+              />
+            </label>
+            <label>
+              Character
+              <textarea
+                onChange={(event) => setPersona(event.target.value)}
+                placeholder="You weigh long-term maintainability over speed."
+                rows={3}
+                value={persona}
+              />
+            </label>
+            <label>
+              Model
+              <select
+                onChange={(event) => setModel(event.target.value)}
+                value={model}
+              >
+                {models.map((name) => (
+                  <option key={name} value={name}>
+                    {name.split("/").pop()}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="cr-check">
+              <input
+                checked={canAct}
+                onChange={(event) => setCanAct(event.target.checked)}
+                type="checkbox"
+              />
+              May act (creates and changes things; at most one per room)
+            </label>
+            <button className="button" disabled={busy || !role || !model}>
+              Add participant
+            </button>
+          </form>
+        </details>
       )}
       {error && (
         <p className="cr-error" role="alert">
@@ -263,6 +273,10 @@ export default function ChatRooms({
   const [newRoom, setNewRoom] = useState("");
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const transcript = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
   const stop = useRef(false);
 
   const rooms = useQuery({
@@ -293,6 +307,17 @@ export default function ChatRooms({
     void client.invalidateQueries({ queryKey: ["chatrooms"] });
   }, [client]);
 
+  useEffect(() => {
+    followLatest.current = true;
+    setError("");
+  }, [selected]);
+
+  useEffect(() => {
+    if (followLatest.current && transcript.current) {
+      transcript.current.scrollTop = transcript.current.scrollHeight;
+    }
+  }, [selected, history.data?.messages]);
+
   // Drive the turn: one request per speaker, so a long room never blocks on a
   // single long-lived HTTP request and each reply renders as it lands.
   const runTurn = useCallback(
@@ -317,7 +342,9 @@ export default function ChatRooms({
   );
 
   async function submit() {
-    if (selected === null || !draft.trim()) return;
+    if (selected === null || !draft.trim() || sending || running) return;
+    setSending(true);
+    followLatest.current = true;
     const text = draft;
     setDraft("");
     setError("");
@@ -328,6 +355,8 @@ export default function ChatRooms({
     } catch (problem) {
       setError(errorText(problem));
       setDraft(text);
+    } finally {
+      setSending(false);
     }
   }
 
@@ -339,6 +368,23 @@ export default function ChatRooms({
 
   return (
     <section className="cr-workspace" aria-label="Chat rooms">
+      <header className="cr-page-heading">
+        <div>
+          <div className="eyebrow">PROJECT WORKSPACE</div>
+          <h1>Chat rooms</h1>
+          <p className="muted">
+            A shared conversation. Different perspectives. One actor at a time.
+          </p>
+        </div>
+        <span className="cr-badge">
+          {canManage ? "Owner access" : "Read-only access"}
+        </span>
+      </header>
+      {error && (
+        <p className="cr-error" role="alert">
+          {error}
+        </p>
+      )}
       <aside className="cr-list" aria-label="Rooms">
         <h2>
           <MessagesSquare size={18} /> Rooms
@@ -366,7 +412,7 @@ export default function ChatRooms({
             ))}
           </ul>
         )}
-        {!rooms.data?.count && !rooms.isLoading && (
+        {!rooms.data?.count && !rooms.isLoading && !rooms.error && (
           <Empty
             title="No rooms yet"
             description="Create one to get started."
@@ -419,19 +465,27 @@ export default function ChatRooms({
           <header className="cr-heading">
             <div>
               <div className="eyebrow">MULTI-AGENT ROOM</div>
-              <h1>{current.name}</h1>
+              <h2>{current.name}</h2>
               <p>
                 {current.topic || "No topic set."} · turn {current.turn} ·{" "}
                 {current.messageCount} messages
               </p>
+              <span className="cr-badge">
+                {current.status === "open" ? "Open room" : "Closed room"}
+              </span>
             </div>
             {current.status === "open" && canManage && (
               <button
                 className="button secondary"
                 onClick={() =>
                   void (async () => {
-                    await closeRoom(current.id);
-                    refresh();
+                    try {
+                      setError("");
+                      await closeRoom(current.id);
+                      refresh();
+                    } catch (problem) {
+                      setError(errorText(problem));
+                    }
                   })()
                 }
               >
@@ -440,7 +494,19 @@ export default function ChatRooms({
             )}
           </header>
 
-          <div className="cr-transcript" aria-live="polite">
+          <div
+            className="cr-transcript"
+            aria-label="Conversation"
+            role="log"
+            aria-live="polite"
+            ref={transcript}
+            onScroll={() => {
+              const node = transcript.current;
+              if (node)
+                followLatest.current =
+                  node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+            }}
+          >
             {history.isLoading ? (
               <Loading label="Loading transcript" />
             ) : history.error ? (
@@ -453,24 +519,33 @@ export default function ChatRooms({
                 {history.data?.hasMore && (
                   <button
                     className="oc-text-button"
+                    disabled={loadingEarlier}
                     onClick={() =>
                       void (async () => {
-                        const older = await readHistory(
-                          current.id,
-                          history.data?.olderCursor ?? undefined,
-                        );
-                        client.setQueryData(
-                          ["chatrooms", "history", current.id],
-                          {
-                            ...history.data,
-                            messages: [
-                              ...older.messages,
-                              ...(history.data?.messages ?? []),
-                            ],
-                            olderCursor: older.olderCursor,
-                            hasMore: older.hasMore,
-                          },
-                        );
+                        setLoadingEarlier(true);
+                        followLatest.current = false;
+                        try {
+                          const older = await readHistory(
+                            current.id,
+                            history.data?.olderCursor ?? undefined,
+                          );
+                          client.setQueryData(
+                            ["chatrooms", "history", current.id],
+                            {
+                              ...history.data,
+                              messages: [
+                                ...older.messages,
+                                ...(history.data?.messages ?? []),
+                              ],
+                              olderCursor: older.olderCursor,
+                              hasMore: older.hasMore,
+                            },
+                          );
+                        } catch (problem) {
+                          setError(errorText(problem));
+                        } finally {
+                          setLoadingEarlier(false);
+                        }
                       })()
                     }
                   >
@@ -481,7 +556,14 @@ export default function ChatRooms({
                   <Bubble key={message.id} message={message} />
                 ))}
                 {!history.data?.messages.length && (
-                  <Empty title="Nothing said yet" />
+                  <Empty
+                    title="Start the conversation"
+                    description={
+                      canManage
+                        ? "Add your participants, then ask the room a question. Replies appear here in speaking order."
+                        : "Messages will appear here when the owner starts a conversation."
+                    }
+                  />
                 )}
               </>
             )}
@@ -491,7 +573,7 @@ export default function ChatRooms({
             {pending.length > 0 ? (
               <span className="cr-thinking">
                 {nextSpeaker
-                  ? `${nextSpeaker.role} is thinking…`
+                  ? `${nextSpeaker.role} ${running || current.turnBusy ? "is thinking…" : "is next"}`
                   : "Turn in progress…"}{" "}
                 · {pending.length} to speak
               </span>
@@ -541,6 +623,18 @@ export default function ChatRooms({
                 </button>
               )}
           </div>
+          <button
+            className="oc-text-button cr-latest"
+            onClick={() => {
+              followLatest.current = true;
+              transcript.current?.scrollTo({
+                top: transcript.current.scrollHeight,
+                behavior: "smooth",
+              });
+            }}
+          >
+            Jump to latest
+          </button>
 
           {current.status === "open" && canManage && (
             <form
@@ -551,29 +645,45 @@ export default function ChatRooms({
               }}
             >
               <textarea
+                aria-label="Message to room"
                 maxLength={20000}
                 onChange={(event) => setDraft(event.target.value)}
                 placeholder="Ask the room something…"
                 rows={2}
                 value={draft}
               />
-              <button className="button" disabled={running || !draft.trim()}>
-                <Send size={15} /> Send
+              <button
+                className="button"
+                disabled={sending || running || !draft.trim()}
+              >
+                <Send size={15} /> {sending ? "Sending…" : "Send"}
               </button>
+              <p className="cr-hint">
+                Replies run one speaker at a time. Tool acceptance does not mean
+                work is completed.
+              </p>
             </form>
           )}
-          {error && (
-            <p className="cr-error" role="alert">
-              {error}
+          {(!canManage || current.status === "closed") && (
+            <p className="cr-readonly">
+              {current.status === "closed"
+                ? "This room is closed. Its conversation is available to read."
+                : "You have read-only access. Only an owner can send messages or manage participants."}
             </p>
           )}
         </section>
       ) : (
         <section className="cr-room-view">
-          <Empty
-            title="Select a room"
-            description="Pick a room on the left, or create one."
-          />
+          {selected !== null && room.isLoading ? (
+            <Loading label="Loading room" />
+          ) : room.error ? (
+            <ErrorState error={room.error} retry={() => void room.refetch()} />
+          ) : (
+            <Empty
+              title="Select a room"
+              description="Choose a conversation from Rooms to see its messages and participants."
+            />
+          )}
         </section>
       )}
 
