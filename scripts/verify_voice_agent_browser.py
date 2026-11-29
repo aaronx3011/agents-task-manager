@@ -352,6 +352,31 @@ def main():
         assert len(speeches) == stopped_at
         assert 1 <= stopped_at - first_chunk <= 2, (stopped_at, first_chunk, played)
         assert page.evaluate("window.pmPlayed") == played + 1
+        # Scrolled-up position survives re-renders; returning to the bottom
+        # resumes following new entries.
+        transcript = page.locator(".voice-transcript")
+        assistants = page.locator(".voice-assistant").count()
+        transcript.evaluate(
+            "el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); }"
+        )
+        page.wait_for_timeout(100)
+        assert transcript.evaluate("el => el.scrollTop") == 0
+        page.get_by_label("Enable spoken replies").click()
+        page.wait_for_timeout(300)
+        assert transcript.evaluate("el => el.scrollTop") == 0, "auto-scroll moved a scrolled-up transcript"
+        page.get_by_label("Mute spoken replies").click()
+        transcript.evaluate(
+            "el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')); }"
+        )
+        page.get_by_label("Message PM agent").fill("Explain in detail")
+        page.get_by_label("Send message", exact=True).click()
+        page.wait_for_function(
+            "(count) => document.querySelectorAll('.voice-assistant').length > count",
+            arg=assistants,
+        )
+        page.wait_for_timeout(300)
+        assert transcript.evaluate("el => el.scrollHeight - el.scrollTop - el.clientHeight <= 40")
+        print("PASS: transcript sticky scroll", flush=True)
         page.get_by_role("button", name="End conversation", exact=True).click()
         page.wait_for_function("window.pmTracks.every(track => track.readyState === 'ended')")
         expect(page.get_by_role("button", name="End conversation", exact=True)).to_be_disabled()
@@ -385,6 +410,52 @@ def main():
         page.get_by_role("button", name="Voice agent", exact=True).click()
         page.get_by_role("button", name="Clear conversation", exact=True).click()
         expect(page.get_by_role("heading", name="What would you like to work on?")).to_be_visible()
+        # Simulated speaker echo: a loud continuous microphone stream must not
+        # abort the reply. The old acoustic monitor failed this immediately.
+        if page.get_by_label("Enable spoken replies").count():
+            page.get_by_label("Enable spoken replies").click()
+        page.evaluate(
+            """async () => {
+              const context = new AudioContext();
+              await context.resume();
+              const oscillator = context.createOscillator();
+              oscillator.frequency.value = 440;
+              const destination = context.createMediaStreamDestination();
+              oscillator.connect(destination);
+              oscillator.start();
+              window.pmEchoContext = context;
+              navigator.mediaDevices.getUserMedia = async () => {
+                window.pmTracks.push(...destination.stream.getTracks());
+                return destination.stream;
+              };
+            }"""
+        )
+        page.get_by_role("button", name="Start voice conversation", exact=True).click()
+        page.wait_for_function(
+            "document.querySelector('.voice-buttons [role=status]').textContent "
+            "=== 'Ready for push-to-talk'"
+        )
+        first_chunk = len(speeches)
+        played = page.evaluate("window.pmPlayed")
+        assistants = page.locator(".voice-assistant").count()
+        page.get_by_label("Message PM agent").fill("Explain in detail")
+        page.get_by_label("Send message", exact=True).click()
+        page.wait_for_function(
+            "(count) => document.querySelectorAll('.voice-assistant').length > count",
+            arg=assistants,
+        )
+        page.wait_for_function(
+            "document.querySelector('.voice-buttons [role=status]').textContent "
+            "=== 'Ready for push-to-talk'",
+            timeout=90000,
+        )
+        echo_chunks = speeches[first_chunk:]
+        assert echo_chunks and "".join(chunk["text"] for chunk in echo_chunks) == long_reply
+        assert page.evaluate("window.pmPlayed") == played + len(echo_chunks)
+        page.get_by_role("button", name="End conversation", exact=True).click()
+        page.wait_for_function("window.pmTracks.every(track => track.readyState === 'ended')")
+        page.evaluate("window.pmEchoContext?.close()")
+        print("PASS: speaker echo does not interrupt playback", flush=True)
         page.set_viewport_size(dict(width=390, height=844))
         expect(page.get_by_label("Message PM agent")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
