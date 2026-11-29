@@ -7,6 +7,9 @@ no provider is ever called and nothing is written to a real database.
 
 import functools
 import http.server
+import json
+import os
+import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -77,6 +80,9 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def main():
+    # Include lazy-chunk startup on busy CI/local hosts; assertions still wait
+    # for real DOM/API state rather than sleeping or retrying the scenario.
+    expect.set_options(timeout=15_000)
     root = Path(__file__).resolve().parents[1] / "frontend/dist"
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(root))
@@ -94,6 +100,7 @@ def main():
         ],
         messages=[],
         pending=[],
+        fail_close=False,
     )
     posted, errors = [], []
 
@@ -126,7 +133,11 @@ def main():
             if request.method == "POST":
                 posted.append(("create_room", request.post_data_json))
                 state["name"] = request.post_data_json["name"]
-            body = dict(count=1, items=[room_body(state)])
+            body = (
+                room_body(state)
+                if request.method == "POST"
+                else dict(count=1, items=[room_body(state)])
+            )
         elif path == "/api/v1/chat/rooms/11/messages":
             if request.method == "POST":
                 sent = request.post_data_json
@@ -166,6 +177,11 @@ def main():
                 body = dict(advanced=False, message=None, room=room_body(state))
         elif path == "/api/v1/chat/rooms/11":
             if request.method == "DELETE":
+                if state["fail_close"]:
+                    route.fulfill(
+                        status=403, json=dict(detail="Room access changed. Refresh and try again.")
+                    )
+                    return
                 state["status"] = "closed"
             body = room_body(state)
         elif path.startswith("/api/v1/chat/rooms/11/participants"):
@@ -180,7 +196,13 @@ def main():
             browser = playwright.chromium.launch()
             context = browser.new_context(viewport=dict(width=1440, height=900))
             context.route("**/api/**", api)
-            context.route_web_socket("**/ws/**", lambda socket: None)
+            sockets = []
+
+            def connect(socket):
+                sockets.append(socket)
+                socket.send(json.dumps(dict(type="connected")))
+
+            context.route_web_socket("**/ws/**", connect)
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
 
@@ -193,7 +215,8 @@ def main():
             # 1. The room, its roster and the one-actor badges are readable.
             view = rooms_page()
             view.locator(".cr-room", has_text="Design review").click()
-            expect(view.locator("h1")).to_have_text("Design review")
+            expect(view.locator(".cr-heading h2")).to_have_text("Design review")
+            expect(view.locator(".cr-transcript")).to_contain_text("Start the conversation")
             expect(view).to_contain_text("Choose a database")
             rail = view.locator(".cr-rail")
             expect(rail.locator(".cr-participant")).to_have_count(3)
@@ -228,6 +251,7 @@ def main():
             expect(view.locator(".cr-turn-state")).to_contain_text("Nobody is queued")
 
             # 5. Adding a role posts the chosen model and the acts flag.
+            rail.locator(".cr-setup > summary").click()
             rail.get_by_label("Role").fill("Security")
             rail.get_by_label("Character").fill("You look for abuse paths.")
             rail.get_by_label("Model").select_option(MODELS[1])
@@ -243,15 +267,34 @@ def main():
             created = [item for item in posted if item[0] == "create_room"][-1][1]
             assert created == {"project": "alpha", "name": "Launch review"}, created
 
+            # Realtime invalidation refetches ordered messages and tool events.
+            state["messages"].append(
+                message(
+                    5, "system", "Remote update accepted; completion is not confirmed.", "System"
+                )
+            )
+            sockets[-1].send(json.dumps(dict(type="changed", subject="chatroom", room_id=11)))
+            expect(view.locator(".cr-bubble")).to_have_count(5)
+            expect(view.locator(".cr-bubble").last).to_contain_text("completion is not confirmed")
+            evidence = Path(os.environ.get("CHAT_ROOM_EVIDENCE", tempfile.gettempdir()))
+            rail.locator(".cr-setup > summary").click()
+            view.evaluate("el => el.scrollTop = 0")
+            page.screenshot(path=str(evidence / "chat496-desktop.png"), full_page=True)
+
             # 7. Closing the room hides the composer but keeps the transcript.
             # Reload first: creating a room refetches the list, so the previous
             # render's controls are detached.
             view = rooms_page()
             view.locator(".cr-room").first.click()
             expect(view.locator(".cr-bubble").first).to_be_visible()
+            state["fail_close"] = True
+            view.get_by_role("button", name="Close room").click()
+            expect(view.get_by_role("alert")).to_contain_text("Room access changed")
+            expect(view.locator(".cr-composer")).to_be_visible()
+            state["fail_close"] = False
             view.get_by_role("button", name="Close room").click()
             expect(view.locator(".cr-composer")).to_have_count(0)
-            expect(view.locator(".cr-bubble")).to_have_count(4)
+            expect(view.locator(".cr-bubble")).to_have_count(5)
 
             # 8. A viewer reads the transcript but gets no write control at all.
             state["status"] = "open"
@@ -264,6 +307,9 @@ def main():
             expect(view.locator(".cr-add-participant")).to_have_count(0)
             expect(view.get_by_role("button", name="Close room")).to_have_count(0)
             expect(view.get_by_role("button", name="Let this one act")).to_have_count(0)
+            for actions in view.locator(".cr-participant-actions").all():
+                expect(actions).to_be_hidden()
+            expect(view.locator(".cr-readonly")).to_contain_text("read-only access")
 
             # 9. Mobile keeps the transcript, roster and composer reachable.
             state["role"] = "owner"
@@ -273,6 +319,23 @@ def main():
             expect(view.locator(".cr-bubble").first).to_be_visible()
             expect(view.locator(".cr-rail")).to_be_visible()
             expect(view.locator(".cr-composer textarea")).to_be_visible()
+            # Long unbroken content must not widen the viewport or bury the composer.
+            state["messages"].append(message(6, "participant", "long-message-" * 250, "Reviewer"))
+            sockets[-1].send(json.dumps(dict(type="changed", subject="chatroom", room_id=11)))
+            expect(view.locator(".cr-bubble")).to_have_count(6)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
+                "Horizontal overflow"
+            )
+            assert view.locator(".cr-transcript").evaluate(
+                "el => el.scrollHeight > el.clientHeight"
+            ), "Transcript should scroll"
+            room_box = view.locator(".cr-room-view").bounding_box()
+            rail_box = view.locator(".cr-rail").bounding_box()
+            assert rail_box["y"] >= room_box["y"] + room_box["height"], (
+                "Roster overlaps conversation"
+            )
+            view.locator(".cr-heading").scroll_into_view_if_needed()
+            page.screenshot(path=str(evidence / "chat496-mobile.png"), full_page=True)
 
             browser.close()
     finally:

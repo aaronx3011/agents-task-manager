@@ -1,10 +1,111 @@
-/* Multi-agent chat rooms (GH #149). Three columns: rooms, transcript, roles. */
+/* Chat rooms use the same panel and accent tokens as OpenCodes and Voice. */
 .cr-workspace {
+  --border: var(--line);
+  --surface: var(--panel);
+  --surface-raised: var(--accent-soft);
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) 280px;
-  gap: 18px;
+  grid-template-columns: minmax(170px, 210px) minmax(0, 1fr) minmax(
+      210px,
+      260px
+    );
+  gap: 16px;
   align-items: start;
-  padding: 18px;
+  align-content: start;
+  grid-auto-rows: max-content;
+  padding: 26px 30px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.cr-page-heading,
+.cr-workspace > .cr-error {
+  grid-column: 1 / -1;
+}
+.cr-page-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.cr-page-heading h1 {
+  font-size: 28px;
+  letter-spacing: -0.8px;
+  margin: 8px 0;
+}
+.cr-page-heading p {
+  margin: 0 0 8px;
+}
+.cr-list,
+.cr-rail,
+.cr-room-view {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.cr-list > ul {
+  max-height: 45vh;
+  overflow: auto;
+}
+.cr-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0 0 12px;
+}
+.cr-setup summary,
+.cr-persona summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 8px 0;
+}
+.cr-persona p {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
+.cr-workspace input:not([type="checkbox"]),
+.cr-workspace textarea,
+.cr-workspace select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.cr-workspace :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.cr-workspace .oc-text-button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cr-workspace .oc-text-button:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.cr-workspace small,
+.cr-workspace strong,
+.cr-persona,
+.cr-heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cr-list h2,
 .cr-rail h2 {
@@ -37,6 +138,12 @@
   border-color: var(--accent, #5b5bd6);
   background: var(--surface-raised, #f6f6fb);
 }
+.cr-room:hover {
+  background: var(--accent-soft);
+}
+.cr-room {
+  color: var(--text);
+}
 .cr-room small {
   color: var(--muted, #6b6b75);
 }
@@ -58,7 +165,7 @@
   margin: 0;
   font-size: 0.88rem;
 }
-.cr-check {
+.cr-add-participant .cr-check {
   grid-template-columns: auto 1fr;
   align-items: start;
   gap: 7px;
@@ -75,20 +182,26 @@
   align-items: flex-start;
   gap: 14px;
 }
-.cr-heading h1 {
+.cr-heading h2 {
   margin: 2px 0 4px;
   font-size: 1.4rem;
 }
 .cr-heading p {
   margin: 0;
   color: var(--muted, #6b6b75);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 8px;
 }
 .cr-transcript {
   display: grid;
   gap: 10px;
-  max-height: 58vh;
+  height: clamp(280px, 48dvh, 620px);
+  align-content: start;
+  overscroll-behavior: contain;
   overflow-y: auto;
-  padding: 4px;
+  padding: 16px 4px;
+  border-block: 1px solid var(--line-soft);
 }
 .cr-bubble {
   border: 1px solid var(--border, #e3e3e6);
@@ -102,6 +215,12 @@
   gap: 9px;
   font-size: 0.78rem;
   margin-bottom: 5px;
+  flex-wrap: wrap;
+}
+.cr-bubble time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
 }
 .cr-bubble p {
   margin: 0;
@@ -110,7 +229,7 @@
 }
 .cr-bubble.cr-human {
   background: var(--surface-raised, #f6f6fb);
-  margin-left: 48px;
+  margin-left: 24px;
 }
 .cr-bubble.cr-system {
   border-style: dashed;
@@ -126,6 +245,7 @@
   border-radius: 999px;
   border: 1px solid var(--border, #e3e3e6);
   color: var(--muted, #6b6b75);
+  overflow-wrap: anywhere;
 }
 .cr-badge.cr-acts {
   border-color: var(--accent, #5b5bd6);
@@ -165,6 +285,22 @@
 .cr-composer textarea {
   width: 100%;
   resize: vertical;
+  max-height: 240px;
+}
+.cr-composer .cr-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.cr-latest {
+  justify-self: end;
+}
+.cr-readonly {
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 .cr-participant {
   display: grid;
@@ -188,19 +324,69 @@
   flex-wrap: wrap;
   margin-top: 4px;
 }
+.cr-participant-actions[hidden] {
+  display: none;
+}
 .cr-error {
-  color: var(--danger, #c3372b);
+  color: var(--red);
+  background: var(--panel);
+  padding: 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
   margin: 0;
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1200px) {
+  .cr-workspace {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+  .cr-rail {
+    grid-column: 2;
+  }
+}
+@media (max-width: 760px) {
   .cr-workspace {
     grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+    gap: 12px;
+  }
+  .cr-rail {
+    grid-column: 1;
+  }
+  .cr-list > ul {
+    display: flex;
+    overflow-x: auto;
+    max-height: 180px;
+  }
+  .cr-list > ul > li {
+    flex: 0 0 190px;
+  }
+  .cr-new-room {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    padding: 0;
+    border: 0;
+  }
+  .cr-heading,
+  .cr-page-heading {
+    flex-wrap: wrap;
+  }
+  .cr-heading h2 {
+    font-size: 20px;
   }
   .cr-transcript {
-    max-height: none;
+    height: 400px;
+    max-height: 55dvh;
   }
   .cr-bubble.cr-human {
     margin-left: 0;
+  }
+  .cr-room-view,
+  .cr-rail,
+  .cr-list {
+    padding: 12px;
+  }
+  .cr-model {
+    max-width: 100%;
   }
 }
