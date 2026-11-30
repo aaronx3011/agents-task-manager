@@ -13,10 +13,17 @@ import {
   patchParticipant,
   readHistory,
   readRoom,
+  readPromptRuns,
   removeParticipant,
   sendMessage,
 } from "./chat-rooms";
-import type { Message, Participant, Room } from "./chat-rooms";
+import type {
+  Message,
+  Participant,
+  Room,
+  PromptSnapshot,
+  PromptRun,
+} from "./chat-rooms";
 import { Age, Avatar, Empty, ErrorState, Loading, tone } from "./ui";
 import "./chat-rooms.css";
 
@@ -63,6 +70,94 @@ function Bubble({ message }: { message: Message }) {
   );
 }
 
+function PromptText({ prompt }: { prompt: PromptSnapshot }) {
+  if (prompt.error) return <p role="alert">{prompt.error}</p>;
+  return (
+    <div className="cr-prompt-text">
+      <p>
+        Role: {prompt.role} · Template:{" "}
+        {prompt.template || "No matching template"}
+      </p>
+      <p>
+        Policy: {prompt.policyVersion} · Project revision:{" "}
+        {prompt.projectRevision}
+      </p>
+      <p>
+        SHA-256: <code>{prompt.sha256}</code>
+      </p>
+      <pre>{prompt.text}</pre>
+    </div>
+  );
+}
+
+function PromptInspector({
+  room,
+  participant,
+}: {
+  room: Room;
+  participant: Participant;
+}) {
+  const [open, setOpen] = useState(false);
+  const [older, setOlder] = useState<number>();
+  const audit = useQuery({
+    queryKey: [
+      "chatrooms",
+      "prompt-runs",
+      room.id,
+      participant.id,
+      room.messageCount,
+      older,
+    ],
+    queryFn: () => readPromptRuns(room.id, participant.id, older),
+    enabled: open,
+    staleTime: 0,
+  });
+  return (
+    <details
+      className="cr-persona cr-prompt-inspector"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>Standards and prompt audit</summary>
+      <h4>Next call preview</h4>
+      {participant.effectivePrompt && (
+        <PromptText prompt={participant.effectivePrompt} />
+      )}
+      <h4>Provider attempts</h4>
+      <p className="cr-hint">
+        Recorded before each provider request; an attempt does not imply a
+        successful reply.
+      </p>
+      {audit.isPending && <p>Loading prompt audit…</p>}
+      {audit.error && (
+        <p role="alert">
+          {errorText(audit.error)}{" "}
+          <button onClick={() => void audit.refetch()}>Retry audit</button>
+        </p>
+      )}
+      {audit.data?.items.length === 0 && <p>No provider attempts recorded.</p>}
+      {audit.data?.items.map((run: PromptRun) => (
+        <details key={run.id}>
+          <summary>
+            Turn {run.turn} · {run.role} · {run.createdAt} ·{" "}
+            {run.prompt.sha256?.slice(0, 12)}
+          </summary>
+          <PromptText prompt={run.prompt} />
+        </details>
+      ))}
+      {audit.data?.olderCursor && (
+        <button onClick={() => setOlder(audit.data!.olderCursor!)}>
+          Older prompt attempts
+        </button>
+      )}
+      {older && (
+        <button onClick={() => setOlder(undefined)}>
+          Latest prompt attempts
+        </button>
+      )}
+    </details>
+  );
+}
+
 function ParticipantRail({
   room,
   models,
@@ -76,6 +171,7 @@ function ParticipantRail({
 }) {
   const [role, setRole] = useState("");
   const [persona, setPersona] = useState("");
+  const [promptTemplate, setPromptTemplate] = useState("");
   const [model, setModel] = useState(models[0] ?? "");
   const [canAct, setCanAct] = useState(false);
   const [error, setError] = useState("");
@@ -133,6 +229,39 @@ function ParticipantRail({
               )}
             </div>
             <small>{participant.model?.modelID.split("/").pop()}</small>
+            <PromptInspector room={room} participant={participant} />
+            {canManage && (
+              <label>
+                Project role template
+                <select
+                  aria-label={`Project role template for ${participant.role}`}
+                  value={participant.promptTemplate || ""}
+                  disabled={busy}
+                  onChange={(event) =>
+                    void act(() =>
+                      patchParticipant(room.id, participant.id, {
+                        promptTemplate: event.target.value,
+                      }),
+                    )
+                  }
+                >
+                  <option value="">Automatic (role name, then Custom)</option>
+                  {participant.promptTemplate &&
+                    !room.promptTemplates?.includes(
+                      participant.promptTemplate,
+                    ) && (
+                      <option value={participant.promptTemplate}>
+                        {participant.promptTemplate} (missing)
+                      </option>
+                    )}
+                  {room.promptTemplates?.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {participant.persona && (
               <details className="cr-persona">
                 <summary>Character</summary>
@@ -195,6 +324,7 @@ function ParticipantRail({
                 await addParticipant(room.id, {
                   role,
                   persona,
+                  promptTemplate,
                   model: { providerID: "fireworks", modelID: model },
                   canAct,
                 });
@@ -214,6 +344,21 @@ function ParticipantRail({
                 required
                 value={role}
               />
+            </label>
+            <label>
+              Project role template
+              <select
+                aria-label="New participant project role template"
+                value={promptTemplate}
+                onChange={(event) => setPromptTemplate(event.target.value)}
+              >
+                <option value="">Automatic (role name, then Custom)</option>
+                {room.promptTemplates?.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Character

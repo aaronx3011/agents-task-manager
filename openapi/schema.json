@@ -1181,6 +1181,65 @@
                 }
             }
         },
+        "/api/v1/chat/rooms/{id}/prompts": {
+            "get": {
+                "operationId": "chat_prompt_runs_list",
+                "description": "Base: owners write, agent keys and signed-in viewers read.",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "before",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Exclusive older audit ID."
+                    },
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "participant",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Participant ID filter."
+                    }
+                ],
+                "tags": [
+                    "chat"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/commands": {
             "get": {
                 "operationId": "commands_list",
@@ -5897,6 +5956,10 @@
                         "minLength": 1,
                         "maxLength": 60
                     },
+                    "promptTemplate": {
+                        "type": "string",
+                        "maxLength": 100
+                    },
                     "persona": {
                         "type": "string",
                         "maxLength": 20000
@@ -5951,6 +6014,10 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 60
+                    },
+                    "promptTemplate": {
+                        "type": "string",
+                        "maxLength": 100
                     },
                     "persona": {
                         "type": "string",

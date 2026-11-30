@@ -24,12 +24,27 @@ MODELS = [
 REPLIES = ["Use Postgres.", "I disagree, start simpler.", "I will write the tests."]
 
 
+def prompt(role, historical=False):
+    return dict(
+        role=role,
+        template="Test",
+        policyVersion="chat-policy-fixture",
+        projectRevision=2 if historical else 3,
+        sha256=("a" if historical else "b") * 64,
+        text="Historical standards"
+        if historical
+        else "Current project standards <script>window.promptInjected=true</script>",
+    )
+
+
 def participant(index, role, can_act=False, muted=False):
     return dict(
         id=index,
         position=index,
         role=role,
         persona=f"You are the {role}.",
+        promptTemplate="Test",
+        effectivePrompt=prompt(role),
         kind="provider",
         model=dict(providerID="fireworks", modelID=MODELS[(index - 1) % len(MODELS)]),
         worker=None,
@@ -71,6 +86,7 @@ def room_body(state):
         createdAt="2026-11-25T00:00:00Z",
         updatedAt="2026-11-25T00:00:00Z",
         participants=list(state["participants"]),
+        promptTemplates=["Plan", "Execute", "Test", "Custom"],
     )
 
 
@@ -101,6 +117,7 @@ def main():
         messages=[],
         pending=[],
         fail_close=False,
+        fail_audit=False,
     )
     posted, errors = [], []
 
@@ -137,6 +154,22 @@ def main():
                 room_body(state)
                 if request.method == "POST"
                 else dict(count=1, items=[room_body(state)])
+            )
+        elif path == "/api/v1/chat/rooms/11/prompts":
+            if state["fail_audit"]:
+                route.fulfill(status=503, json=dict(detail="Audit temporarily unavailable"))
+                return
+            body = dict(
+                items=[
+                    dict(
+                        id=1,
+                        turn=1,
+                        role="Architect",
+                        createdAt="2026-11-30T01:00:00Z",
+                        prompt=prompt("Architect", historical=True),
+                    )
+                ],
+                olderCursor=None,
             )
         elif path == "/api/v1/chat/rooms/11/messages":
             if request.method == "POST":
@@ -186,6 +219,10 @@ def main():
             body = room_body(state)
         elif path.startswith("/api/v1/chat/rooms/11/participants"):
             posted.append((f"{request.method} participants", request.post_data_json))
+            if request.method == "PATCH":
+                index = int(path.rsplit("/", 1)[-1])
+                target = next(item for item in state["participants"] if item["id"] == index)
+                target.update(request.post_data_json)
             body = state["participants"][0]
         else:
             body = dict(count=0, items=[])
@@ -227,6 +264,25 @@ def main():
             # Exactly one participant may act.
             expect(rail.locator(".cr-badge.cr-acts")).to_have_count(1)
 
+            # Project standards are distinct from the exact historical prompt.
+            inspector = rail.locator(".cr-prompt-inspector").first
+            inspector.locator(":scope > summary").click()
+            expect(inspector).to_contain_text("Current project standards")
+            expect(inspector).to_contain_text("Project revision: 3")
+            expect(inspector).to_contain_text("b" * 64)
+            inspector.get_by_text("Turn 1 · Architect", exact=False).click()
+            expect(inspector).to_contain_text("Historical standards")
+            expect(inspector).to_contain_text("a" * 64)
+            assert page.evaluate("window.promptInjected === undefined")
+            rail.get_by_label("Project role template for Architect", exact=True).select_option(
+                "Plan"
+            )
+            expect(
+                rail.get_by_label("Project role template for Architect", exact=True)
+            ).to_have_value("Plan")
+            assert ("PATCH participants", {"promptTemplate": "Plan"}) in posted
+            inspector.locator(":scope > summary").click()
+
             # 2. Sending drives one advance per speaker, in position order.
             view.locator(".cr-composer textarea").fill("Which database?")
             view.locator(".cr-composer").get_by_role("button", name="Send").click()
@@ -252,14 +308,16 @@ def main():
 
             # 5. Adding a role posts the chosen model and the acts flag.
             rail.locator(".cr-setup > summary").click()
-            rail.get_by_label("Role").fill("Security")
+            rail.get_by_label("Role", exact=True).fill("Security")
             rail.get_by_label("Character").fill("You look for abuse paths.")
+            rail.get_by_label("New participant project role template").select_option("Test")
             rail.get_by_label("Model").select_option(MODELS[1])
             rail.get_by_role("button", name="Add participant").click()
             added = [item for item in posted if item[0] == "POST participants"][-1][1]
             assert added["role"] == "Security", added
             assert added["model"] == {"providerID": "fireworks", "modelID": MODELS[1]}, added
             assert added["canAct"] is False, added
+            assert added["promptTemplate"] == "Test", added
 
             # 6. Creating a room posts the selected project.
             view.locator(".cr-new-room").get_by_label("New room").fill("Launch review")
@@ -310,6 +368,13 @@ def main():
             for actions in view.locator(".cr-participant-actions").all():
                 expect(actions).to_be_hidden()
             expect(view.locator(".cr-readonly")).to_contain_text("read-only access")
+            expect(
+                view.get_by_label("Project role template for Architect", exact=True)
+            ).to_have_count(0)
+            inspector = view.locator(".cr-prompt-inspector").first
+            inspector.locator(":scope > summary").click()
+            expect(inspector).to_contain_text("Current project standards")
+            expect(inspector).to_contain_text("Turn 1 · Architect")
 
             # 9. Mobile keeps the transcript, roster and composer reachable.
             state["role"] = "owner"
