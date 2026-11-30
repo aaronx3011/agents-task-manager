@@ -99,6 +99,7 @@ function PromptInspector({
 }) {
   const [open, setOpen] = useState(false);
   const [older, setOlder] = useState<number>();
+  const client = useQueryClient();
   const audit = useQuery({
     queryKey: [
       "chatrooms",
@@ -119,6 +120,16 @@ function PromptInspector({
     >
       <summary>Standards and prompt audit</summary>
       <h4>Next call preview</h4>
+      <button
+        onClick={() => {
+          void client.invalidateQueries({
+            queryKey: ["chatrooms", "room", room.id],
+          });
+          void audit.refetch();
+        }}
+      >
+        Refresh standards
+      </button>
       {participant.effectivePrompt && (
         <PromptText prompt={participant.effectivePrompt} />
       )}

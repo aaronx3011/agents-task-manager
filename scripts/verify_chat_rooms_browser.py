@@ -375,6 +375,15 @@ def main():
             inspector.locator(":scope > summary").click()
             expect(inspector).to_contain_text("Current project standards")
             expect(inspector).to_contain_text("Turn 1 · Architect")
+            # Read-only operators can refresh a changed preview and retry audit reads.
+            state["participants"][0]["effectivePrompt"]["text"] = "Updated project standards"
+            state["fail_audit"] = True
+            inspector.get_by_role("button", name="Refresh standards").click()
+            expect(inspector).to_contain_text("Updated project standards")
+            expect(inspector.get_by_role("alert")).to_contain_text("Audit temporarily unavailable")
+            state["fail_audit"] = False
+            inspector.get_by_role("button", name="Retry audit").click()
+            expect(inspector.get_by_role("alert")).to_have_count(0)
 
             # 9. Mobile keeps the transcript, roster and composer reachable.
             state["role"] = "owner"
