@@ -1,5 +1,6 @@
 """Chat room data model, turn-taking, turn lease and history contract (GH #149)."""
 
+import hashlib
 import json
 import threading
 
@@ -13,7 +14,15 @@ from django.utils import timezone
 from accounts.models import UserProfile
 from coordinator import chat_runtime
 from coordinator.models import Agent as AgentModel
-from coordinator.models import ChatMessage, ChatParticipant, ChatRoom, Project, Worker
+from coordinator.models import (
+    ChatMessage,
+    ChatParticipant,
+    ChatPromptRun,
+    ChatRoom,
+    Project,
+    ProjectPlan,
+    Worker,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -97,6 +106,176 @@ def stub(monkeypatch, replies):
 
     monkeypatch.setattr("coordinator.voice_runtime.httpx.request", provider)
     return requests
+
+
+@pytest.mark.parametrize("template", ["Plan", "Execute", "Test", "Custom", "Security review"])
+def test_project_prompt_composition_per_role(rooms, project, monkeypatch, template):
+    ProjectPlan.objects.create(
+        project=project,
+        instructions="Project standard: verify all claims.",
+        context="Reference project context.",
+        templates=[
+            {"name": name, "text": f"Unique {name} rules."}
+            for name in ["Plan", "Execute", "Test", "Custom", "Security review"]
+        ],
+    )
+    room = make_room(rooms, project, topic="Room data")
+    participant = add_participant(rooms, room["id"], "Architect", promptTemplate=template).json()
+    requests = stub(monkeypatch, [completion("Done")])
+    post(rooms, room["id"], "Discuss")
+    assert advance(rooms, room["id"]).status_code == 200
+    payload = requests[0][1]["json"]
+    prompt = payload["messages"][0]["content"]
+    assert "Project standard: verify all claims." in prompt
+    assert f"Unique {template} rules." in prompt
+    assert "Reference project context." in prompt and "Room data" in prompt
+    assert "read-only participant" in prompt
+    assert "create_task" not in [tool["function"]["name"] for tool in payload["tools"]]
+    audit = rooms.get(f"/api/v1/chat/rooms/{room['id']}/prompts").json()["items"][0]
+    assert audit["participantId"] == participant["id"]
+    assert audit["prompt"]["template"] == template
+    assert audit["prompt"]["text"] == prompt
+    assert audit["prompt"]["sha256"] == hashlib.sha256(prompt.encode()).hexdigest()
+
+
+def update_project_prompts(client, project, instructions, templates):
+    url = f"/api/v1/projects/{project.slug}/planning"
+    current = client.get(url).json()
+    result = client.post(
+        url,
+        {
+            "operation": "settings",
+            "revision": current["revision"],
+            "settings": {
+                **current["settings"],
+                "instructions": instructions,
+                "templates": templates,
+            },
+        },
+        content_type="application/json",
+    )
+    assert result.status_code == 200, result.content
+
+
+def test_settings_change_applies_next_call_including_tool_continuation(rooms, project, monkeypatch):
+    update_project_prompts(
+        rooms, project, "Old standards", [{"name": "Test", "text": "Old test rules"}]
+    )
+    room = make_room(rooms, project)
+    participant = add_participant(rooms, room["id"], "Reviewer", promptTemplate="Test").json()
+    seen = []
+
+    def provider(method, url, **kwargs):
+        seen.append(kwargs["json"]["messages"][0]["content"])
+        # Audit exists before the network call, not only after a successful reply.
+        assert ChatPromptRun.objects.count() == len(seen)
+        if len(seen) == 1:
+            update_project_prompts(
+                rooms, project, "New standards", [{"name": "Test", "text": "New test rules"}]
+            )
+            return completion(calls=[tool_call("list_projects", {})])
+        return completion("Reviewed")
+
+    monkeypatch.setattr("coordinator.voice_runtime.httpx.request", provider)
+    post(rooms, room["id"], "Review")
+    assert advance(rooms, room["id"]).status_code == 200
+    assert "Old standards" in seen[0] and "Old test rules" in seen[0]
+    assert "New standards" in seen[1] and "New test rules" in seen[1]
+    assert "Old standards" not in seen[1]
+    post(rooms, room["id"], "Review again")
+    assert advance(rooms, room["id"]).status_code == 200
+    assert seen[2] == seen[1]
+    detail = rooms.get(f"/api/v1/chat/rooms/{room['id']}").json()
+    assert detail["participants"][0]["effectivePrompt"]["text"] == seen[2]
+    audit = rooms.get(
+        f"/api/v1/chat/rooms/{room['id']}/prompts?participant={participant['id']}"
+    ).json()
+    assert [item["prompt"]["text"] for item in audit["items"]] == list(reversed(seen))
+    assert audit["items"][0]["prompt"]["sha256"] != audit["items"][-1]["prompt"]["sha256"]
+
+
+def test_template_binding_legacy_fallback_and_deleted_template_refusal(rooms, project, monkeypatch):
+    plan = ProjectPlan.objects.create(
+        project=project,
+        templates=[
+            {"name": "Plan", "text": "Plan rules"},
+            {"name": "Custom", "text": "Custom rules"},
+        ],
+    )
+    room = make_room(rooms, project)
+    p = add_participant(rooms, room["id"], "plan").json()
+    assert p["effectivePrompt"]["template"] == "Plan"
+    other = add_participant(rooms, room["id"], "Architect").json()
+    assert other["effectivePrompt"]["template"] == "Custom"
+    assert add_participant(rooms, room["id"], "Bad", promptTemplate="Missing").status_code == 400
+    url = f"/api/v1/chat/rooms/{room['id']}/participants/{p['id']}"
+    assert (
+        rooms.patch(url, {"promptTemplate": "Missing"}, content_type="application/json").status_code
+        == 400
+    )
+    assert (
+        rooms.patch(url, {"promptTemplate": "Plan"}, content_type="application/json").status_code
+        == 200
+    )
+    plan.templates = []
+    plan.save()
+    requests = stub(monkeypatch, [])
+    post(rooms, room["id"], "Proceed")
+    assert advance(rooms, room["id"]).status_code == 409
+    assert not requests and not ChatPromptRun.objects.exists()
+    detail = rooms.get(f"/api/v1/chat/rooms/{room['id']}").json()
+    assert "missing" in detail["participants"][0]["effectivePrompt"]["error"]
+
+
+def test_prompt_audit_failed_calls_pagination_and_read_permissions(rooms, project, monkeypatch):
+    room = make_room(rooms, project)
+    participant = add_participant(rooms, room["id"], "Reviewer").json()
+    requests = stub(monkeypatch, [httpx.Response(503)])
+    post(rooms, room["id"], "Review")
+    assert advance(rooms, room["id"]).status_code == 502
+    assert len(requests) == 1
+    run = ChatPromptRun.objects.get()
+    assert run.snapshot["text"] == requests[0][1]["json"]["messages"][0]["content"]
+    for _ in range(21):
+        ChatPromptRun.objects.create(
+            room=run.room, participant=run.participant, turn=1, role=run.role, snapshot=run.snapshot
+        )
+    url = f"/api/v1/chat/rooms/{room['id']}/prompts"
+    first = rooms.get(url).json()
+    assert len(first["items"]) == 20 and first["olderCursor"]
+    second = rooms.get(f"{url}?before={first['olderCursor']}").json()
+    assert len(second["items"]) == 2 and second["olderCursor"] is None
+    foreign = make_room(rooms, project, name="Other room")
+    assert rooms.get(f"/api/v1/chat/rooms/{foreign['id']}/prompts").json()["items"] == []
+    assert rooms.get(f"{url}?before=bad").status_code == 400
+    viewer = get_user_model().objects.create_user("prompt-viewer")
+    UserProfile.objects.update_or_create(user=viewer, defaults={"role": "viewer"})
+    client = Client()
+    assert client.get(url).status_code == 401
+    client.force_login(viewer)
+    assert client.get(url).status_code == 200
+    assert client.post(url, {}, content_type="application/json").status_code == 403
+    assert (
+        client.patch(
+            f"/api/v1/chat/rooms/{room['id']}/participants/{participant['id']}",
+            {"promptTemplate": ""},
+            content_type="application/json",
+        ).status_code
+        == 403
+    )
+
+
+def test_prompt_audit_write_rejects_stolen_lease(rooms, project):
+    room = make_room(rooms, project)
+    add_participant(rooms, room["id"], "Reviewer")
+    post(rooms, room["id"], "Review")
+    current, participant = chat_runtime.begin_turn(ChatRoom.objects.get(pk=room["id"]))
+    ChatRoom.objects.filter(pk=current.pk).update(turn_busy_until=None)
+    from coordinator.services import TaskError
+
+    with pytest.raises(TaskError, match="no longer owns"):
+        chat_runtime.record_prompt(current, participant, {"text": "stale"})
+    assert not ChatPromptRun.objects.exists()
 
 
 def post(client, room_id, text, **extra):

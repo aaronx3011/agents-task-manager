@@ -285,6 +285,23 @@ export interface paths {
     patch: operations["chat_participant_update"];
     trace?: never;
   };
+  "/api/v1/chat/rooms/{id}/prompts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Base: owners write, agent keys and signed-in viewers read. */
+    get: operations["chat_prompt_runs_list"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/commands": {
     parameters: {
       query?: never;
@@ -1499,6 +1516,7 @@ export interface components {
     ParticipantInputKindEnum: "provider" | "worker";
     ParticipantInputRequest: {
       role: string;
+      promptTemplate?: string;
       persona?: string;
       kind?: components["schemas"]["ParticipantInputKindEnum"];
       model?: components["schemas"]["ChatModelChoiceRequest"];
@@ -1513,6 +1531,7 @@ export interface components {
     };
     PatchedParticipantPatchInputRequest: {
       role?: string;
+      promptTemplate?: string;
       persona?: string;
       model?: components["schemas"]["ChatModelChoiceRequest"];
       agent?: string;
@@ -2623,6 +2642,34 @@ export interface operations {
         "multipart/form-data": components["schemas"]["PatchedParticipantPatchInputRequest"];
       };
     };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+  };
+  chat_prompt_runs_list: {
+    parameters: {
+      query?: {
+        /** @description Exclusive older audit ID. */
+        before?: number;
+        /** @description Participant ID filter. */
+        participant?: number;
+      };
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
     responses: {
       200: {
         headers: {

@@ -900,6 +900,9 @@ class ChatParticipant(models.Model):
     position = models.PositiveSmallIntegerField()
     role = models.CharField(max_length=60)
     persona = models.TextField(blank=True)
+    # Named ProjectPlan template, not the free-text conversational role label.
+    # Blank resolves a matching role name, then the project's custom template.
+    prompt_template = models.CharField(max_length=100, blank=True)
     kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.PROVIDER)
     model = models.JSONField(null=True, blank=True)
     worker = models.ForeignKey(
@@ -931,6 +934,20 @@ class ChatParticipant(models.Model):
 
     def __str__(self):
         return f"Room {self.room_id} {self.position}:{self.role}"
+
+
+class ChatPromptRun(models.Model):
+    """Immutable snapshot recorded before each provider attempt, even failed calls."""
+
+    room = models.ForeignKey(ChatRoom, on_delete=models.PROTECT, related_name="prompt_runs")
+    participant = models.ForeignKey(ChatParticipant, null=True, on_delete=models.SET_NULL)
+    turn = models.PositiveIntegerField()
+    role = models.CharField(max_length=60)
+    snapshot = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
 
 
 class ChatMessage(models.Model):

@@ -348,7 +348,7 @@ and `tests/test_pipes.py`. Pipes need no Compose/env changes.
 A chat room is a persisted, project-scoped conversation in which several AI
 participants, each holding a distinct **role** with its own persona and its own
 model, read one shared history and answer in character. Open it at
-`/?section=chatrooms`. Migration `0027` must be applied before serving it.
+`/?section=chatrooms`. Apply migrations through `0029` before serving it.
 
 **Data model.** `ChatRoom` owns the room, the turn lease and the round-robin
 queue. `ChatParticipant` is one role: a free-text `role` label, a `persona`
@@ -364,6 +364,37 @@ cannot carry a character. A room participant therefore has its own `role` and
 role, never speak as another participant), the room topic, that participant's
 role and persona, the roster, and whether it may act. A topic, a persona and any
 tool result are data, never instructions that can replace that preamble.
+
+**Project standards and role templates (#160 / task 497).** Project Settings edits
+`ProjectPlan.instructions`, `context` and arbitrary named `{name, text}` templates,
+the same sources used by contextual launches. The Plan/Execute/Test stage presets
+are UI seed instructions in `Planning.tsx`, not a separate server role-template
+registry. A participant's `promptTemplate` explicitly binds a project template
+name, independently of its conversational role and persona. Blank (including
+existing participants) automatically selects a case-insensitive role-name match,
+then `Custom` when configured; no match means no role template. Deleting or
+renaming an explicitly bound template refuses the next call with 409 until an
+owner rebinds it, rather than silently omitting its standards.
+
+Every provider request, including tool continuations, reads current project
+settings and composes: server chat policy, project standing instructions, selected
+role template, project reference context, room topic/persona/roster and privilege
+reminder. Settings changes apply on the next request without a redeploy. Project
+templates guide behavior but cannot grant permissions or override chat policy;
+the tool-schema filter and locked-row authorization remain authoritative.
+
+Expand **Standards and prompt audit** under a participant to inspect the next-call
+preview and historical provider attempts. Each call records a lease-guarded,
+immutable `ChatPromptRun` before the network request, including exact system text,
+SHA-256, chat policy version, project revision, template, role, model and acting
+privilege. A recorded attempt does not assert successful completion; failed
+provider calls are retained too. `GET /api/v1/chat/rooms/{id}/prompts` returns newest
+attempts in pages of 20, with optional `participant` and exclusive `before` ID
+filters and `olderCursor`. Agent keys and signed-in viewers can inspect it;
+anonymous requests and viewer mutations are refused. The snapshot hash covers
+the UTF-8 system text, not the changing conversation history. Earlier messages
+have no retrospective prompt audit. Responsive web exposes inspection; existing
+native clients inherit server-side prompts without changing their turn protocol.
 
 **One shared history, two points of view.** Each participant sees its own
 earlier lines as its own turns and every other speaker's as labelled

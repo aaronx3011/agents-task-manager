@@ -390,3 +390,19 @@
     max-width: 100%;
   }
 }
+.cr-prompt-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cr-prompt-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20rem;
+  overflow-y: auto;
+  font: inherit;
+}
+
+.cr-prompt-inspector {
+  max-width: 100%;
+}

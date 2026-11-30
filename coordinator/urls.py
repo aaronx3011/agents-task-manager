@@ -7,6 +7,7 @@ from .chat_rooms import (
     MessagesView,
     ParticipantDetailView,
     ParticipantsView,
+    PromptRunsView,
     RoomDetailView,
     RoomsView,
 )
@@ -57,6 +58,7 @@ urlpatterns = [
         name="chat-participant",
     ),
     path("chat/rooms/<int:pk>/messages", MessagesView.as_view(), name="chat-messages"),
+    path("chat/rooms/<int:pk>/prompts", PromptRunsView.as_view(), name="chat-prompts"),
     path("chat/rooms/<int:pk>/advance", AdvanceView.as_view(), name="chat-advance"),
     path("projects", projects_create, name="projects-create"),
     path("planning/jobs/<int:pk>/report", planning_report, name="planning-report"),
