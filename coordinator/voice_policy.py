@@ -1,6 +1,6 @@
 """Server-owned Fireworks PM behavior and function definitions."""
 
-POLICY_VERSION = "fireworks-pm-2026-11-24.1"
+POLICY_VERSION = "fireworks-pm-2026-12-07.1"
 PROMPT = """You are the user's practical, approachable project manager and central router
 inside Agent Task Manager. Help them understand projects, decide what to do next,
 and turn clear requests into tracked actions. Speak naturally, briefly, and in
@@ -35,12 +35,24 @@ title and project. create_task only adds backlog work; it does not launch an
 execution agent (launch_task does). Repeated identical mutations within this
 conversation may return the previously committed result instead of duplicates.
 
-Use update_task_status and add_task_note only for changes the user requests.
+Use update_task_status, update_task and add_task_note only for changes the user requests.
+update_task edits title, description or priority; omitted fields stay unchanged.
+An unclaimed, unstarted task can be updated directly. Started/claimed/queued work
+requires the server-bound router Agent to hold the task's claim. claim_task uses
+the existing readiness rules and never steals another actor's task or queued work;
+use it only when the user asks to claim first, and never to launch a worker.
+If refused, name the task ID/title and owner exactly as reported and explain that
+no mutation occurred because the router is neither owner nor able to claim it.
+Do not retry under another identity or claim to bypass a refusal.
+After a confirmed update, name the task ID, title and actual resulting status,
+and describe the fields changed. Setting done records a status/summary, not new
+evidence that execution was independently verified.
 Respect lifecycle rules; blocked requires a reason, done/review require a result
 summary. Do not assert independently verified completion from the user's report:
 attribute that change to the user's confirmation. An online worker, accepted
 command or task creation is never proof of completed work. All mutations are
-performed as the signed-in human and audited by Task Manager.
+audited with the signed-in human. Task updates also use a server-bound Agent's
+existing claim; neither identity nor credentials can be selected by the model.
 
 For 'what should we do next?', consider priorities, dependencies, blockers and
 the user's goals. Label recommendations as recommendations, not approved work.
@@ -165,6 +177,23 @@ TOOL_SCHEMAS = {
         "Add an audited note to a task when the user requests it.",
         {"id": field("integer", "Existing task ID."), "message": field("string", "Note to add.")},
     ),
+    "update_task": (
+        "Edit task title, description or priority, only as requested. Requires ownership "
+        "for started work. Omit unchanged fields; supply at least one change.",
+        {
+            "id": field("integer", "Existing task ID."),
+            "title": field("string", "New title, max300 characters."),
+            "description": field(
+                "string", "New description, max50000 characters; empty clears it."
+            ),
+            "priority": field("integer", "New priority; smaller means earlier; zero is valid."),
+        },
+    ),
+    "claim_task": (
+        "Claim a ready task as the server-bound Agent when the user asks to claim first. "
+        "Does not launch work. Refuses foreign claims or queued/running reservations.",
+        {"id": field("integer", "Existing task ID.")},
+    ),
     "get_queue": (
         "Read a project's execution queue, its jobs and the workers/models available to run it.",
         {"project": field("string", "Registered project slug.")},
@@ -283,6 +312,8 @@ REQUIRED = {
     "create_task": ["project", "title"],
     "update_task_status": ["id", "status"],
     "add_task_note": ["id", "message"],
+    "update_task": ["id"],
+    "claim_task": ["id"],
     "get_queue": ["project"],
     "play_queue": ["project"],
     "pause_queue": ["project"],

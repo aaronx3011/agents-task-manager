@@ -144,7 +144,11 @@ def update_task(
     """Edit your claimed task's editable fields; omitted arguments are left unchanged.
 
     Only the claiming agent may edit a task, so another agent's task is rejected
-    with HTTP 403. Use the lifecycle tools for status, blockers and summaries.
+    with HTTP 403. Use claim_task first for ready unclaimed work and the lifecycle
+    tools for status, blockers and summaries. This is the agent-Bearer path;
+    the owner-only PM router's unstarted-task fast path is not a staff override
+    available to MCP clients. Restart the MCP connection after updating this file
+    to refresh tool discovery (deploying Django does not update local adapters).
     """
     changes = {
         "title": title,
