@@ -3658,7 +3658,7 @@
         "/api/v1/voice/tools/{operation}": {
             "post": {
                 "operationId": "voice_tools_create",
-                "description": "Owner-scoped PM capability tool. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access.",
+                "description": "Owner-scoped PM capability tool. Task operations: update_task edits title, description or priority (at least one); update_task_status requires reason for blocked and result_summary for done/review; add_task_note appends an audited note. VOICE_TASK_AGENT binds an existing active Agent server-side. Unclaimed/unstarted tasks can be edited directly; started/queued/running tasks require that Agent's claim. claim_task reuses readiness rules, never steals a reservation or launches work. Refusals name task and owner and are mutation-free; successful task actions return current id/title/status. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access.",
                 "parameters": [
                     {
                         "in": "path",
@@ -3668,6 +3668,7 @@
                             "enum": [
                                 "add_task_note",
                                 "approve_pipe",
+                                "claim_task",
                                 "create_pipe",
                                 "create_task",
                                 "get_project",
@@ -3682,6 +3683,7 @@
                                 "retarget_queued_job",
                                 "stop_pipe",
                                 "stop_queue",
+                                "update_task",
                                 "update_task_status"
                             ]
                         },
@@ -3897,6 +3899,58 @@
                                             "conversation_id",
                                             "id",
                                             "message"
+                                        ],
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "description": "update_task: Edit task title, description or priority, only as requested. Requires ownership for started work. Omit unchanged fields; supply at least one change.",
+                                        "properties": {
+                                            "conversation_id": {
+                                                "type": "string",
+                                                "pattern": "^conv_",
+                                                "maxLength": 128
+                                            },
+                                            "id": {
+                                                "type": "integer",
+                                                "description": "Existing task ID."
+                                            },
+                                            "title": {
+                                                "type": "string",
+                                                "description": "New title, max300 characters."
+                                            },
+                                            "description": {
+                                                "type": "string",
+                                                "description": "New description, max50000 characters; empty clears it."
+                                            },
+                                            "priority": {
+                                                "type": "integer",
+                                                "description": "New priority; smaller means earlier; zero is valid."
+                                            }
+                                        },
+                                        "required": [
+                                            "conversation_id",
+                                            "id"
+                                        ],
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "description": "claim_task: Claim a ready task as the server-bound Agent when the user asks to claim first. Does not launch work. Refuses foreign claims or queued/running reservations.",
+                                        "properties": {
+                                            "conversation_id": {
+                                                "type": "string",
+                                                "pattern": "^conv_",
+                                                "maxLength": 128
+                                            },
+                                            "id": {
+                                                "type": "integer",
+                                                "description": "Existing task ID."
+                                            }
+                                        },
+                                        "required": [
+                                            "conversation_id",
+                                            "id"
                                         ],
                                         "additionalProperties": false
                                     },

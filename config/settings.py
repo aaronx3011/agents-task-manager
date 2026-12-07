@@ -21,6 +21,7 @@ ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "")
 ELEVENLABS_STT_MODEL = os.environ.get("ELEVENLABS_STT_MODEL", "scribe_v3")
 ELEVENLABS_TTS_MODEL = os.environ.get("ELEVENLABS_TTS_MODEL", "eleven_v4_turbo")
 VOICE_PUBLIC_ORIGIN = os.environ.get("VOICE_PUBLIC_ORIGIN", "https://atm.aaron-henriquez.com")
+VOICE_TASK_AGENT = os.environ.get("VOICE_TASK_AGENT", "").strip()
 
 
 def positive_env_int(name, default):

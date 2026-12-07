@@ -604,6 +604,30 @@ is the only way to resume a checkpoint; `stop_pipe(project, pipe_id)` pauses,
 cancels waiting stages and may queue an interrupt. The router says accepted/queued,
 never completed, and play is refused while a checkpoint waits.
 
+Task edits (task #602 / GH #163) use `update_task(id, title?, description?, priority?)`,
+`update_task_status(id, status, reason?, result_summary?)`, and
+`add_task_note(id, message)`. At least one editable field is required; omitted
+fields are preserved, priority zero and an empty description are valid. Blocked
+requires a reason; done/review require a result summary. Replies identify the
+task ID/title and resulting status. Recording done is a user-requested status
+change, not independently verified execution.
+
+Set **`VOICE_TASK_AGENT`** to an existing active coordinator Agent name to enable
+task edits/claims. This server-only binding is never a model parameter and does
+not create an Agent or credential. Missing/inactive bindings refuse mutations.
+The owner login, conversation capability, origin checks and per-turn busy lease
+still apply. Updates audit both the bound Agent and the signed-in human.
+Unclaimed tasks with no claim metadata, heartbeat, running state, active planning
+job or unresolved execution attempt can be updated directly. Started work requires
+`claimed_by` to match that Agent. A queued job is a reservation, not unstarted
+backlog, even if the task is still pending. Refusals name the task and owner and
+make no task/audit/queue changes. Explicit `claim_task(id)` reuses existing
+readiness/dependency rules; it cannot steal claims or queued/running work and
+never launches a worker. Claim first, then update, when requested. Browser staff
+overrides and ordinary agent-Bearer MCP ownership rules remain unchanged.
+Replayed mutations recheck ownership and return the current task state without
+duplicating the write. Compose files pass the binding through; no migration is needed.
+
 Set these on the **Django API** container/service, not the frontend:
 
 ```sh
@@ -614,6 +638,7 @@ ELEVENLABS_VOICE_ID=...
 ELEVENLABS_STT_MODEL=scribe_v3
 ELEVENLABS_TTS_MODEL=eleven_v4_turbo
 VOICE_PUBLIC_ORIGIN=https://your-public-task-manager-origin
+VOICE_TASK_AGENT=existing-agent-name
 VOICE_MAX_CLIP_SECONDS=600
 VOICE_MAX_CLIP_BYTES=28801024
 ```

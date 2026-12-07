@@ -105,11 +105,57 @@ def get_locked(task_id, skip_locked=False):
     raise TaskError("Task not found", 404)
 
 
-def require_owner(task, agent, human_actor=None):
+def task_update_reservation(task):
+    """Current execution evidence, read while holding plan -> task locks."""
+    job = (
+        PlanningJob.objects.filter(card__task=task, status__in=["queued", "running"])
+        .select_related("worker__agent", "attempt__owner")
+        .first()
+    )
+    attempt = task.execution_attempts.filter(outcome__in=["pending", "uncertain"]).first()
+    started = bool(
+        task.claimed_by_id
+        or task.claimed_at
+        or task.heartbeat_at
+        or task.status == Task.Status.IN_PROGRESS
+        or job
+        or attempt
+    )
+    owner = task.claimed_by
+    if owner is None and job:
+        owner = job.attempt.owner if job.attempt_id else job.worker.agent
+    if owner is None and attempt:
+        owner = attempt.owner
+    return started, owner.name if owner else "no current claiming agent"
+
+
+def refuse_task_update(task, owner):
+    raise TaskError(
+        f'Task #{task.pk} "{task.title}" is owned/started (owner: {owner}); '
+        "update refused because the caller is neither the claiming agent nor able to claim it. "
+        "Nothing was changed.",
+        403,
+    )
+
+
+def require_owner(task, agent, human_actor=None, *, allow_unstarted=False):
     if human_actor is not None and agent is None:
         return
+    if allow_unstarted:
+        started, owner = task_update_reservation(task)
+        if not started:
+            return
+        if agent is None or task.claimed_by_id != agent.pk:
+            refuse_task_update(task, owner)
     if agent is None or task.claimed_by_id != agent.pk:
         raise TaskError("Only the claiming agent may change this task", 403)
+
+
+def lock_router_task_update(task_id):
+    # Match the admin's graph -> plan -> task order and queue admission's
+    # plan -> task order. Keep reservation inspection and mutation atomic.
+    lock_admin_edits()
+    _lock_task_plans(task_id)
 
 
 def audit_message(message, human_actor=None):
@@ -222,6 +268,23 @@ def claim_task(agent, task_id):
 
 @retry_sqlite
 @transaction.atomic
+def voice_claim_task(agent, task_id, human_actor):
+    lock_router_task_update(task_id)
+    task = get_locked(task_id)
+    started, owner = task_update_reservation(task)
+    if started:
+        if task.claimed_by_id == agent.pk:
+            return task
+        refuse_task_update(task, owner)
+    task = claim_task(agent, task_id)
+    log_human(
+        task, TaskEvent.Type.NOTE, agent, "Router claimed task; no worker launched", human_actor
+    )
+    return task
+
+
+@retry_sqlite
+@transaction.atomic
 def heartbeat(agent, task_id, human_actor=None):
     task = get_locked(task_id)
     require_owner(task, agent, human_actor)
@@ -235,12 +298,16 @@ def heartbeat(agent, task_id, human_actor=None):
 
 @retry_sqlite
 @transaction.atomic
-def update_status(agent, task_id, status, reason="", result_summary="", human_actor=None):
+def update_status(
+    agent, task_id, status, reason="", result_summary="", human_actor=None, *, allow_unstarted=False
+):
+    if allow_unstarted:
+        lock_router_task_update(task_id)
     # Match dispatch's plan -> task lock order so cancellation cannot race a start.
     if status == Task.Status.CANCELLED:
         _lock_task_plans(task_id)
     task = get_locked(task_id)
-    require_owner(task, agent, human_actor)
+    require_owner(task, agent, human_actor, allow_unstarted=allow_unstarted)
     if human_actor is None and task.status not in {
         Task.Status.IN_PROGRESS,
         Task.Status.BLOCKED,
@@ -302,10 +369,12 @@ def release_task(agent, task_id, reason="", human_actor=None):
 
 @retry_sqlite
 @transaction.atomic
-def add_note(agent, task_id, message, human_actor=None):
+def add_note(agent, task_id, message, human_actor=None, *, allow_unstarted=False):
+    if allow_unstarted:
+        lock_router_task_update(task_id)
     task = get_locked(task_id)
-    if task.claimed_by_id is not None:
-        require_owner(task, agent, human_actor)
+    if task.claimed_by_id is not None or allow_unstarted:
+        require_owner(task, agent, human_actor, allow_unstarted=allow_unstarted)
     task.save(update_fields=["updated_at"])
     log_human(task, TaskEvent.Type.NOTE, agent, message, human_actor)
     return task
@@ -350,11 +419,13 @@ def validate_dependencies(task_id, dependencies):
 
 @retry_sqlite
 @transaction.atomic
-def edit_task(agent, task_id, changes, human_actor=None):
+def edit_task(agent, task_id, changes, human_actor=None, *, allow_unstarted=False):
     # Acquire the graph lock before any task row, consistently with the admin.
     lock_admin_edits()
+    if allow_unstarted:
+        _lock_task_plans(task_id)
     task = get_locked(task_id)
-    require_owner(task, agent, human_actor)
+    require_owner(task, agent, human_actor, allow_unstarted=allow_unstarted)
     editable = {"title", "description", "project", "priority", "depends_on", "handoff_mode"}
     if set(changes) - editable:
         raise TaskError("Use lifecycle actions for protected task fields", 400)

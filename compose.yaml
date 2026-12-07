@@ -37,6 +37,7 @@ x-app: &app
     ELEVENLABS_STT_MODEL: ${ELEVENLABS_STT_MODEL:-scribe_v3}
     ELEVENLABS_TTS_MODEL: ${ELEVENLABS_TTS_MODEL:-eleven_v4_turbo}
     VOICE_PUBLIC_ORIGIN: ${VOICE_PUBLIC_ORIGIN:-https://atm.aaron-henriquez.com}
+    VOICE_TASK_AGENT: ${VOICE_TASK_AGENT:-}
   depends_on:
     db:
       condition: service_healthy
