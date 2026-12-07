@@ -935,7 +935,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Owner-scoped PM capability tool. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access. */
+    /** @description Owner-scoped PM capability tool. Task operations: update_task edits title, description or priority (at least one); update_task_status requires reason for blocked and result_summary for done/review; add_task_note appends an audited note. VOICE_TASK_AGENT binds an existing active Agent server-side. Unclaimed/unstarted tasks can be edited directly; started/queued/running tasks require that Agent's claim. claim_task reuses readiness rules, never steals a reservation or launches work. Refusals name task and owner and are mutation-free; successful task actions return current id/title/status. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access. */
     post: operations["voice_tools_create"];
     delete?: never;
     options?: never;
@@ -3873,6 +3873,7 @@ export interface operations {
         operation:
           | "add_task_note"
           | "approve_pipe"
+          | "claim_task"
           | "create_pipe"
           | "create_task"
           | "get_project"
@@ -3887,6 +3888,7 @@ export interface operations {
           | "retarget_queued_job"
           | "stop_pipe"
           | "stop_queue"
+          | "update_task"
           | "update_task_status";
       };
       cookie?: never;
@@ -3963,6 +3965,22 @@ export interface operations {
               id: number;
               /** @description Note to add. */
               message: string;
+            }
+          | {
+              conversation_id: string;
+              /** @description Existing task ID. */
+              id: number;
+              /** @description New title, max300 characters. */
+              title?: string;
+              /** @description New description, max50000 characters; empty clears it. */
+              description?: string;
+              /** @description New priority; smaller means earlier; zero is valid. */
+              priority?: number;
+            }
+          | {
+              conversation_id: string;
+              /** @description Existing task ID. */
+              id: number;
             }
           | {
               conversation_id: string;

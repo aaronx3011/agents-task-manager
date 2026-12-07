@@ -322,10 +322,14 @@ def test_retarget_refusals_are_atomic(voice, project, worker, case):
 
 
 def test_cancel_task_invalidates_job_and_legacy_stale_job_is_removable(
-    voice, project, worker, agent_clients
+    voice, project, worker, agent_clients, settings
 ):
     _, grant = voice
     task, job = queue_one(grant, project)
+    # Cancellation now requires the router to be the claiming Agent, even
+    # while a queued reservation exists. The queue cleanup contract is unchanged.
+    settings.VOICE_TASK_AGENT = worker.agent.name
+    services.claim_task(worker.agent, task.pk)
     response = call(grant, "update_task_status", {"id": task.pk, "status": "cancelled"})
     assert response.status_code == 200, response.content
     job.refresh_from_db()
