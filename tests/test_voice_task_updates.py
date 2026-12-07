@@ -6,7 +6,15 @@ import pytest
 from django.test import Client
 
 from coordinator import services
-from coordinator.models import Agent, PlanningCard, PlanningJob, ProjectPlan, Task, VoiceToolResult
+from coordinator.models import (
+    Agent,
+    PlanningCard,
+    PlanningJob,
+    ProjectPlan,
+    Task,
+    VoiceToolResult,
+    WorkerSession,
+)
 from tests.test_voice import call, chat, completion, owner, tool_call, voice  # noqa: F401
 
 pytestmark = pytest.mark.django_db
@@ -207,6 +215,29 @@ def test_unresolved_attempt_blocks_unclaimed_task_update(voice, project):
     assert result.status_code == 403
     assert "attempt-owner" in result.json()["detail"]
     assert snapshot(task) == before
+
+
+@pytest.mark.parametrize("execution_status", ["busy", "retry", "running", "idle"])
+def test_standalone_session_execution_counts_as_started_after_claim_release(
+    voice, project, execution_status
+):
+    _, grant = voice
+    agent = Agent.objects.create(name="standalone-owner")
+    worker = services.provision_worker("standalone-worker", agent)
+    task = Task.objects.create(project=project, title="Standalone execution")
+    session = WorkerSession.objects.create(
+        worker=worker, remote_id="ses_standalone", execution_status=execution_status
+    )
+    task.execution_attempts.create(owner=agent, worker=worker, session=session, outcome="accepted")
+    before = snapshot(task)
+    result = call(grant, "update_task", {"id": task.pk, "priority": 5})
+    if execution_status == "idle":
+        assert result.status_code == 200, result.content
+        assert result.json()["result"]["priority"] == 5
+    else:
+        assert result.status_code == 403, result.content
+        assert "standalone-owner" in result.json()["detail"]
+        assert snapshot(task) == before
 
 
 def test_reasoning_tool_chain_claims_then_updates_and_receives_actual_result(

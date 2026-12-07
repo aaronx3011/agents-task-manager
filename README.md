@@ -618,10 +618,10 @@ not create an Agent or credential. Missing/inactive bindings refuse mutations.
 The owner login, conversation capability, origin checks and per-turn busy lease
 still apply. Updates audit both the bound Agent and the signed-in human.
 Unclaimed tasks with no claim metadata, heartbeat, running state, active planning
-job or unresolved execution attempt can be updated directly. Started work requires
-`claimed_by` to match that Agent. A queued job is a reservation, not unstarted
-backlog, even if the task is still pending. Refusals name the task and owner and
-make no task/audit/queue changes. Explicit `claim_task(id)` reuses existing
+job, unresolved execution attempt or busy standalone session can be updated
+directly. Started work requires `claimed_by` to match that Agent. A queued job is
+a reservation, not unstarted backlog, even if the task is still pending. Refusals
+name the task and owner and make no task/audit/queue changes. Explicit `claim_task(id)` reuses existing
 readiness/dependency rules; it cannot steal claims or queued/running work and
 never launches a worker. Claim first, then update, when requested. Browser staff
 overrides and ordinary agent-Bearer MCP ownership rules remain unchanged.

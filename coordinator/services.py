@@ -112,7 +112,14 @@ def task_update_reservation(task):
         .select_related("worker__agent", "attempt__owner")
         .first()
     )
-    attempt = task.execution_attempts.filter(outcome__in=["pending", "uncertain"]).first()
+    attempt = (
+        task.execution_attempts.filter(
+            Q(outcome__in=["pending", "uncertain"])
+            | Q(session__execution_status__in=["busy", "retry", "running"])
+        )
+        .select_related("owner")
+        .first()
+    )
     started = bool(
         task.claimed_by_id
         or task.claimed_at
