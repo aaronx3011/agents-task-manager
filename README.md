@@ -675,6 +675,9 @@ node --test frontend/tests/session-live.test.mjs
 node --test frontend/tests/*.test.mjs
 # Built interface, fixture APIs and microphone: python scripts/verify_voice_agent_browser.py
 # Built interface and fixture APIs: python scripts/verify_handoff_mode_browser.py
+# Task details (List/Kanban, themes, desktop/mobile, scrolling, error/retry):
+# uv run --with playwright python scripts/verify_task_details_browser.py
+# Optional --url https://atm.example.test checks published assets with mocked APIs/WS.
 ```
 
 Use PostgreSQL to verify row-lock behavior. The bridge README describes live

@@ -41,6 +41,8 @@ jobs:
         run: uv run --with playwright python scripts/verify_voice_agent_browser.py
       - name: Verify the hand-off mode control in a browser
         run: uv run --with playwright python scripts/verify_handoff_mode_browser.py
+      - name: Verify task details content and scrolling in a browser
+        run: uv run --with playwright python scripts/verify_task_details_browser.py
       - name: Verify pipes in a browser
         run: uv run --with playwright python scripts/verify_pipes_browser.py
       - name: Verify multi-AI chat rooms in a browser
