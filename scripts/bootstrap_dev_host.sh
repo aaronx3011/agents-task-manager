@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time host bootstrap for the development deployment target (10.8.0.11).
+# One-time host bootstrap for the development deployment target (10.8.0.13).
 # Idempotent: installs only what is missing; never removes packages, data or
 # existing processes. Requires sudo.
 set -euo pipefail
