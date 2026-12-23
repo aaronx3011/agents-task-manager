@@ -6245,23 +6245,19 @@
                 "properties": {
                     "number": {
                         "type": "integer",
-                        "maximum": 9223372036854775807,
-                        "minimum": 0,
-                        "format": "int64"
+                        "readOnly": true
                     },
                     "content_type": {
                         "type": "string",
-                        "maxLength": 120
+                        "readOnly": true
                     },
                     "size": {
                         "type": "integer",
-                        "maximum": 9223372036854775807,
-                        "minimum": 0,
-                        "format": "int64"
+                        "readOnly": true
                     },
                     "sha256": {
                         "type": "string",
-                        "maxLength": 64
+                        "readOnly": true
                     },
                     "created_at": {
                         "type": "string",
@@ -6270,7 +6266,7 @@
                     },
                     "created_by": {
                         "type": "string",
-                        "maxLength": 160
+                        "readOnly": true
                     }
                 },
                 "required": [

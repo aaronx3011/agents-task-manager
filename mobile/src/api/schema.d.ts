@@ -1500,15 +1500,13 @@ export interface components {
       next_offset: number | null;
     };
     DocumentVersion: {
-      /** Format: int64 */
-      number: number;
-      content_type: string;
-      /** Format: int64 */
-      size: number;
-      sha256: string;
+      readonly number: number;
+      readonly content_type: string;
+      readonly size: number;
+      readonly sha256: string;
       /** Format: date-time */
       readonly created_at: string;
-      created_by: string;
+      readonly created_by: string;
     };
     /**
      * @description * `created` - Created

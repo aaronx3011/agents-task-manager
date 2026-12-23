@@ -71,6 +71,8 @@ class DocumentVersionSerializer(serializers.ModelSerializer):
     class Meta:
         model = DocumentVersion
         fields = ["number", "content_type", "size", "sha256", "created_at", "created_by"]
+        # Read-only fields carry no database-specific limits into the API contract.
+        read_only_fields = fields
 
 
 class DocumentSerializer(serializers.ModelSerializer):
