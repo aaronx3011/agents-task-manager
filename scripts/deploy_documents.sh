@@ -21,14 +21,24 @@ printf -v DOCUMENTS_IDENTITIES \
   "$DOCUMENTS_ACCESS_KEY" "$DOCUMENTS_SECRET_KEY" "$BUCKET" "$BUCKET" "$BUCKET" "$BUCKET"
 export DOCUMENTS_IDENTITIES
 
-compose() { docker compose -f deploy/documents/compose.yaml "$@"; }
+# Runners may have Docker without its Compose plugin; the official CLI image has it.
+COMPOSE_FILE_PATH=deploy/documents/compose.yaml
+if [[ -z "${DOCUMENTS_COMPOSE_IN_CONTAINER:-}" ]] && docker compose version >/dev/null 2>&1; then
+  compose() { docker compose -f "$COMPOSE_FILE_PATH" "$@"; }
+else
+  compose() {
+    docker run --rm -i -v /var/run/docker.sock:/var/run/docker.sock \
+      -e DOCUMENTS_BIND -e DOCUMENTS_PORT -e DOCUMENTS_IDENTITIES \
+      docker:29-cli docker compose -f - "$@" <"$COMPOSE_FILE_PATH"
+  }
+fi
 
 echo "==> Starting the bucket"
 compose pull --quiet
 compose up -d --wait --wait-timeout 120
 
 echo "==> Making sure $BUCKET exists"
-shell() { compose exec -T storage weed shell -master=127.0.0.1:9333 2>&1; }
+shell() { docker exec -i atm-documents weed shell -master=127.0.0.1:9333 2>&1; }
 for _ in $(seq 1 30); do
   buckets=$(echo "s3.bucket.list" | shell || true)
   grep -qE "^ +$BUCKET\b" <<<"$buckets" && break
@@ -49,7 +59,7 @@ for _ in $(seq 1 20); do
   [[ "$health" == 200 ]] && break
   sleep 2
 done
-[[ "$health" == 200 ]] || { echo "Not answering: $health" >&2; compose logs --tail 40 >&2; exit 1; }
+[[ "$health" == 200 ]] || { echo "Not answering: $health" >&2; docker logs --tail 40 atm-documents >&2; exit 1; }
 anonymous=$(status "/$BUCKET")
 [[ "$anonymous" == 403 ]] || { echo "Anonymous access answered $anonymous" >&2; exit 1; }
 echo "Document storage OK on $DOCUMENTS_BIND:$DOCUMENTS_PORT ($BUCKET)"
