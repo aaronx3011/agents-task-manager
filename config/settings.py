@@ -136,13 +136,23 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 REDIS_URL = os.environ.get("REDIS_URL", "")
-CHANNEL_LAYERS = {
-    "default": (
-        {"BACKEND": "channels_redis.core.RedisChannelLayer", "CONFIG": {"hosts": [REDIS_URL]}}
-        if REDIS_URL
-        else {"BACKEND": "channels.layers.InMemoryChannelLayer"}
-    )
-}
+
+
+def channel_layers(redis_url):
+    if not redis_url:
+        return {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
+    return {
+        "default": {
+            "BACKEND": "channels_redis.core.RedisChannelLayer",
+            # An idle consumer blocks in Redis for 5 s at a time (brpop_timeout), and
+            # redis-py 8 gives up on any read after 5 s by default. The longer limit
+            # keeps idle WebSockets open and still notices a dead broker.
+            "CONFIG": {"hosts": [{"address": redis_url, "socket_timeout": 15}]},
+        }
+    }
+
+
+CHANNEL_LAYERS = channel_layers(REDIS_URL)
 # Live observations are ephemeral overlays, never the durable command authority.
 # Redis shares them across ASGI workers; local memory is for one-process development.
 CACHES = {
