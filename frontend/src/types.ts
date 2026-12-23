@@ -103,11 +103,13 @@ export interface LocationState {
     | "sessions"
     | "voice"
     | "chatrooms"
+    | "documents"
     | "activity"
     | "configuration"
     | "planning"
     | "users"
     | "account";
+  document: string;
   worker: string;
   session: string;
   filters: Filters;

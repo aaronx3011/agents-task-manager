@@ -17,10 +17,16 @@ dependencies = [
   "channels-redis>=4.3,<5",
   "uvicorn[standard]>=0.35,<1",
   "drf-spectacular>=0.28,<1",
+  "boto3>=1.40,<2",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.3,<10", "pytest-django>=4.11,<5", "ruff>=0.12,<1"]
+dev = [
+    "moto[server]>=5,<6",
+    "pytest>=8.3,<10",
+    "pytest-django>=4.11,<5",
+    "ruff>=0.12,<1",
+]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"

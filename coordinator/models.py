@@ -1059,3 +1059,55 @@ class ChatWorkerTurn(models.Model):
 
     def __str__(self):
         return f"Room {self.room_id} turn {self.turn} participant {self.participant_id}"
+
+
+class ProjectDocument(models.Model):
+    """A project's document. Names live here; the files live in the document bucket.
+
+    Archiving hides a document but keeps its versions and files, so it can be undone.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="documents")
+    title = models.CharField(max_length=200)
+    filename = models.CharField(max_length=200)
+    description = models.CharField(max_length=1000, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=160, blank=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.CharField(max_length=160, blank=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "filename"],
+                condition=Q(archived_at__isnull=True),
+                name="document_filename_once_per_project",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.project_id}/{self.filename}"
+
+
+class DocumentVersion(models.Model):
+    """One immutable file. Saving a document again adds a version, never replaces one."""
+
+    document = models.ForeignKey(ProjectDocument, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField()
+    storage_key = models.CharField(max_length=200, unique=True, editable=False)
+    content_type = models.CharField(max_length=120)
+    size = models.PositiveBigIntegerField()
+    sha256 = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.CharField(max_length=160)
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["document", "number"], name="document_version_once")
+        ]
+
+    def __str__(self):
+        return f"Document {self.document_id} version {self.number}"

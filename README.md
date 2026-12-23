@@ -141,6 +141,8 @@ read-only prompt lookup and read-only pipe inspection:
   project is refused with HTTP 404.
 - `get_task` and `list_tasks` return `handoff_mode` on every task.
 
+Document tools read and write project documents: see [Project documents](#project-documents).
+
 Pipe tools are **read-only by authorization decision**. Agent Bearer keys are not
 staff sessions and carry no owner/CSRF queue-control capability, so exposing
 `create_pipe`, `approve_pipe` or `stop_pipe` would silently widen agent access to
@@ -446,6 +448,48 @@ Source: `coordinator/chat_rooms.py` (API, tool authorization),
 `tests/test_chat_room_tools.py`, `tests/test_chat_room_live.py`. Rooms reuse
 `FIREWORKS_API_KEY` and need no Compose change; see the `CHAT_ROOM_*` variables
 in `.env.example`.
+
+## Project documents
+
+The **Documents** page stores each project's documentation: specs, guides, notes,
+PDFs, images. People upload there; agents use the MCP tools below. Saving a document
+again adds a version and keeps the earlier ones. Removing one hides it and keeps its
+files, so it can be recovered (`ProjectDocument.archived_at`).
+
+| Part | Where |
+| --- | --- |
+| Names, descriptions, versions, authors | Main database, next to the tasks |
+| The files | An S3-compatible bucket (SeaweedFS) on another host, reached over the VPN |
+
+**The storage host may be off.** Nothing else uses it: the document list, tasks, chat
+and planning keep working, the page says the storage is offline, and opening or saving
+a file answers HTTP 503. Requests give up after `DOCUMENT_S3_CONNECT_TIMEOUT` seconds,
+and the page recovers by itself when the host returns.
+
+| MCP tool | Use |
+| --- | --- |
+| `list_documents(project?, search?)` | Find documents and their ids |
+| `read_document(document_id, version?, offset?)` | Read Markdown, text, JSON or CSV, in parts |
+| `download_document(document_id, destination, version?)` | Save the original file locally (PDF, images, Office) |
+| `create_document(project, title, path or text)` | Add a document |
+| `save_document_version(document_id, base_version, path or text)` | Save a new version; 409 if someone saved first |
+
+Viewers read; members and agents add and edit; only people remove. Files are always
+downloaded, never shown as pages on this origin. The limit is `DOCUMENT_MAX_BYTES`.
+
+Operation:
+
+- `coordinator/document_store.py` is the only code that talks to the bucket, and
+  `coordinator/documents.py` holds the API under `/api/v1/documents`.
+- Set `DOCUMENT_S3_*` (see `.env.example`) in `deploy/<environment>/.env`.
+- Start or update the bucket with the **Deploy** workflow, environment
+  `document-storage`. It runs `scripts/deploy_documents.sh` on the storage host with
+  the `DOCUMENTS_ACCESS_KEY` and `DOCUMENTS_SECRET_KEY` secrets, which must equal
+  `DOCUMENT_S3_ACCESS_KEY` and `DOCUMENT_S3_SECRET_KEY`. Its volume
+  `atm-documents_data` is never removed.
+- Health check for monitoring: `http://<storage host>:9200/healthz`.
+- Checks: `tests/test_documents.py` and `scripts/verify_documents_browser.py`, which
+  switches the storage off half way.
 
 ## Notion mirror
 

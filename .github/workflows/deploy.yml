@@ -6,6 +6,8 @@ name: Deploy
 # 2. Stream them over SSH (docker save | docker load) to the target host.
 # 3. Sync the deploy files, bring the stack up, migrate, health check.
 # - development runs automatically on every push to main (or manual dispatch).
+# - document-storage runs on manual dispatch only and starts the bucket for project
+#   documents on the runner's own host (deploy/documents); its data is never removed.
 # - production runs on manual dispatch only; the GitHub "production" environment
 #   must have a required reviewer before this job can run.
 
@@ -17,7 +19,7 @@ on:
       environment:
         description: Target environment
         type: choice
-        options: [development, production]
+        options: [development, production, document-storage]
         default: development
 
 permissions:
@@ -76,6 +78,21 @@ jobs:
           curl -fsS --max-time 10 -X POST "$BASE/api/tasks/$ID/status" -H "$AUTH" -H "Content-Type: application/json" \
             -d '{"status":"done","result_summary":"Image built on the runner, shipped over SSH, stack healthy on the development host (run '"${{ github.run_id }}"')."}' > /dev/null
           echo "Reported deployment as coordinator task #$ID"
+
+  document-storage:
+    if: github.event_name == 'workflow_dispatch' && inputs.environment == 'document-storage'
+    # The runner and the bucket share a host, so this needs no SSH.
+    runs-on: [self-hosted, dev-runner]
+    environment: development
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the bucket and check its access rules
+        env:
+          DOCUMENTS_BIND: ${{ vars.DOCUMENTS_BIND || '10.8.0.11' }}
+          DOCUMENTS_ACCESS_KEY: ${{ secrets.DOCUMENTS_ACCESS_KEY }}
+          DOCUMENTS_SECRET_KEY: ${{ secrets.DOCUMENTS_SECRET_KEY }}
+        run: bash scripts/deploy_documents.sh
 
   production:
     if: github.event_name == 'workflow_dispatch' && inputs.environment == 'production'

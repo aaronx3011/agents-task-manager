@@ -388,6 +388,106 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/documents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description List documents. Answers from the main database even if the storage is off. */
+    get: operations["documents_list"];
+    put?: never;
+    post: operations["documents_create"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["documents_retrieve"];
+    put?: never;
+    post?: never;
+    /** @description Hide a document; its files are kept. Agents add documents, people remove them. */
+    delete: operations["documents_archive"];
+    options?: never;
+    head?: never;
+    patch: operations["documents_update"];
+    trace?: never;
+  };
+  "/api/v1/documents/{id}/file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["documents_file"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/{id}/text": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Read a text document in parts. Other formats answer 415: download the file. */
+    get: operations["documents_text"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/{id}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["documents_add_version"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/storage": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Whether files can be opened and saved right now. */
+    get: operations["documents_storage"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/interactions": {
     parameters: {
       query?: never;
@@ -1342,6 +1442,74 @@ export interface components {
     Detail: {
       detail: string;
     };
+    Document: {
+      readonly id: number;
+      readonly project: string;
+      project_name: string;
+      title: string;
+      filename: string;
+      description: string;
+      /** Format: date-time */
+      readonly created_at: string;
+      /** Format: date-time */
+      readonly updated_at: string;
+      updated_by: string;
+      readonly current: components["schemas"]["DocumentVersion"];
+    };
+    DocumentDetail: {
+      readonly id: number;
+      readonly project: string;
+      project_name: string;
+      title: string;
+      filename: string;
+      description: string;
+      /** Format: date-time */
+      readonly created_at: string;
+      /** Format: date-time */
+      readonly updated_at: string;
+      updated_by: string;
+      readonly current: components["schemas"]["DocumentVersion"];
+      versions: components["schemas"]["DocumentVersion"][];
+    };
+    /** @description The new file: an upload (multipart) or text written directly (JSON). */
+    DocumentInputRequest: {
+      /** Format: binary */
+      file?: string;
+      text?: string;
+      project: string;
+      title?: string;
+      description?: string;
+      filename?: string;
+    };
+    DocumentPage: {
+      count: number;
+      items: components["schemas"]["Document"][];
+    };
+    DocumentStorage: {
+      available: boolean;
+      detail: string;
+      max_bytes: number;
+    };
+    DocumentText: {
+      id: number;
+      title: string;
+      filename: string;
+      version: number;
+      text: string;
+      length: number;
+      next_offset: number | null;
+    };
+    DocumentVersion: {
+      /** Format: int64 */
+      number: number;
+      content_type: string;
+      /** Format: int64 */
+      size: number;
+      sha256: string;
+      /** Format: date-time */
+      readonly created_at: string;
+      created_by: string;
+    };
     /**
      * @description * `created` - Created
      *     * `claimed` - Claimed
@@ -1528,6 +1696,10 @@ export interface components {
     };
     PasswordInputRequest: {
       password: string;
+    };
+    PatchedDocumentEditRequest: {
+      title?: string;
+      description?: string;
     };
     PatchedParticipantPatchInputRequest: {
       role?: string;
@@ -1971,6 +2143,14 @@ export interface components {
       last_login: string | null;
       /** Format: date-time */
       date_joined: string;
+    };
+    /** @description The new file: an upload (multipart) or text written directly (JSON). */
+    VersionInputRequest: {
+      /** Format: binary */
+      file?: string;
+      text?: string;
+      /** @description The version you edited. Refused with 409 if a newer one exists. */
+      base_version?: number;
     };
     VoiceStatusOutput: {
       provider: string;
@@ -2868,6 +3048,223 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WorkspaceFilterError"];
+        };
+      };
+    };
+  };
+  documents_list: {
+    parameters: {
+      query?: {
+        /** @description Page size, 1-500 (default 100). */
+        limit?: number;
+        /** @description Number of items to skip. */
+        offset?: number;
+        /** @description Project slug. */
+        project?: string;
+        /** @description Search titles, file names and descriptions. */
+        q?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentPage"];
+        };
+      };
+    };
+  };
+  documents_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["DocumentInputRequest"];
+        "application/json": components["schemas"]["DocumentInputRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_retrieve: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_archive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No response body */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  documents_update: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["PatchedDocumentEditRequest"];
+        "application/x-www-form-urlencoded": components["schemas"]["PatchedDocumentEditRequest"];
+        "multipart/form-data": components["schemas"]["PatchedDocumentEditRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_file: {
+    parameters: {
+      query?: {
+        /** @description Version number (default: the newest). */
+        version?: number;
+      };
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/octet-stream": string;
+        };
+      };
+    };
+  };
+  documents_text: {
+    parameters: {
+      query?: {
+        /** @description Characters to return, up to 200000. */
+        limit?: number;
+        /** @description First character to return. */
+        offset?: number;
+        /** @description Version number (default: the newest). */
+        version?: number;
+      };
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentText"];
+        };
+      };
+    };
+  };
+  documents_add_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "multipart/form-data": components["schemas"]["VersionInputRequest"];
+        "application/json": components["schemas"]["VersionInputRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_storage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentStorage"];
         };
       };
     };

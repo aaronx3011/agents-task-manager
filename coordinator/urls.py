@@ -12,6 +12,14 @@ from .chat_rooms import (
     RoomsView,
 )
 from .dashboard_api import DashboardStateView, MetaView, WorkspaceStateView
+from .documents import (
+    DocumentDetailView,
+    DocumentFileView,
+    DocumentStorageView,
+    DocumentsView,
+    DocumentTextView,
+    DocumentVersionsView,
+)
 from .planning_api import (
     planning_report,
     project_pipe,
@@ -60,6 +68,12 @@ urlpatterns = [
     path("chat/rooms/<int:pk>/messages", MessagesView.as_view(), name="chat-messages"),
     path("chat/rooms/<int:pk>/prompts", PromptRunsView.as_view(), name="chat-prompts"),
     path("chat/rooms/<int:pk>/advance", AdvanceView.as_view(), name="chat-advance"),
+    path("documents", DocumentsView.as_view(), name="documents"),
+    path("documents/storage", DocumentStorageView.as_view(), name="document-storage"),
+    path("documents/<int:pk>", DocumentDetailView.as_view(), name="document"),
+    path("documents/<int:pk>/versions", DocumentVersionsView.as_view(), name="document-versions"),
+    path("documents/<int:pk>/file", DocumentFileView.as_view(), name="document-file"),
+    path("documents/<int:pk>/text", DocumentTextView.as_view(), name="document-text"),
     path("projects", projects_create, name="projects-create"),
     path("planning/jobs/<int:pk>/report", planning_report, name="planning-report"),
     path("projects/<slug:slug>/planning", project_planning, name="project-planning"),

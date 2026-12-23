@@ -197,6 +197,17 @@ NOTION_TASKS_DATA_SOURCE_ID = os.environ.get("NOTION_TASKS_DATA_SOURCE_ID", "").
 NOTION_SYNC_INTERVAL_SECONDS = env_int("NOTION_SYNC_INTERVAL_SECONDS", 20)
 # Minimum gap between heartbeat-only pushes for one task.
 NOTION_HEARTBEAT_PUSH_SECONDS = env_int("NOTION_HEARTBEAT_PUSH_SECONDS", 600)
+
+# Project documents. Files live in an S3-compatible bucket on another host that may
+# be off; short timeouts keep every other page working without it.
+DOCUMENT_S3_ENDPOINT = os.environ.get("DOCUMENT_S3_ENDPOINT", "").strip()
+DOCUMENT_S3_BUCKET = os.environ.get("DOCUMENT_S3_BUCKET", "project-documents").strip()
+DOCUMENT_S3_REGION = os.environ.get("DOCUMENT_S3_REGION", "us-east-1").strip()
+DOCUMENT_S3_ACCESS_KEY = os.environ.get("DOCUMENT_S3_ACCESS_KEY", "").strip()
+DOCUMENT_S3_SECRET_KEY = os.environ.get("DOCUMENT_S3_SECRET_KEY", "").strip()
+DOCUMENT_S3_CONNECT_TIMEOUT = env_int("DOCUMENT_S3_CONNECT_TIMEOUT", 2)
+DOCUMENT_S3_READ_TIMEOUT = env_int("DOCUMENT_S3_READ_TIMEOUT", 20)
+DOCUMENT_MAX_BYTES = env_int("DOCUMENT_MAX_BYTES", 50 * 1024 * 1024)
 DATABASES = {
     "default": dj_database_url.parse(
         os.environ.get("DATABASE_URL") or f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
