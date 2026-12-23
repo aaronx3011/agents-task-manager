@@ -1,6 +1,8 @@
 """Stdio MCP tools backed by the authenticated coordinator REST API."""
 
+import hashlib
 import os
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -35,7 +37,8 @@ def error_detail(response) -> str:
     return error_messages(body).strip()[:500] or "Request rejected"
 
 
-def call(method: str, path: str, *, empty_claim_ok=False, **kwargs):
+def service() -> tuple[str, dict]:
+    """The validated API root and this agent's headers."""
     base_url = os.environ.get("COORDINATOR_URL", "http://localhost:8000").rstrip("/")
     key = os.environ.get("COORDINATOR_API_KEY", "")
     parsed = urlsplit(base_url)
@@ -45,13 +48,14 @@ def call(method: str, path: str, *, empty_claim_ok=False, **kwargs):
         raise ValueError("COORDINATOR_URL must be the service origin, without /api or credentials")
     if not key:
         raise ValueError("Set COORDINATOR_API_KEY to this agent's API key")
+    return f"{base_url}/api/", {"Authorization": f"Bearer {key}"}
+
+
+def call(method: str, path: str, *, empty_claim_ok=False, timeout=15, **kwargs):
+    root, headers = service()
     try:
         response = httpx.request(
-            method,
-            f"{base_url}/api/{path.lstrip('/')}",
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=15,
-            **kwargs,
+            method, f"{root}{path.lstrip('/')}", headers=headers, timeout=timeout, **kwargs
         )
         if empty_claim_ok and response.status_code == 404:
             if response.json() == {"detail": "No ready tasks."}:
@@ -289,6 +293,140 @@ def read_chat_messages(
     else:
         params["latest"] = "true"
     return call("GET", f"chat/rooms/{room_id}/messages", params=params)
+
+
+@mcp.tool()
+def list_documents(
+    project: str | None = None, search: str | None = None, limit: int = 50, offset: int = 0
+) -> dict:
+    """List project documents (specs, guides, notes, PDFs) with their ids and versions.
+
+    `search` matches titles, file names and descriptions. Read one with
+    read_document, or save the original file with download_document.
+    """
+    params = {"limit": limit, "offset": offset}
+    if project is not None:
+        params["project"] = project
+    if search is not None:
+        params["q"] = search
+    return call("GET", "documents", params=params)
+
+
+@mcp.tool()
+def read_document(
+    document_id: int, version: int | None = None, offset: int = 0, limit: int = 40000
+) -> dict:
+    """Read a text document (Markdown, text, JSON, CSV...). Newest version by default.
+
+    Long documents come in parts: call again with `offset` set to next_offset until
+    it is null. PDFs, images and other formats answer HTTP 415: use download_document.
+    HTTP 503 means the document storage is off; continue without documents.
+    """
+    params = {"offset": offset, "limit": limit}
+    if version is not None:
+        params["version"] = version
+    return call("GET", f"documents/{document_id}/text", params=params, timeout=40)
+
+
+@mcp.tool()
+def download_document(document_id: int, destination: str, version: int | None = None) -> dict:
+    """Save a document's original file on this machine, for PDFs, images and Office files.
+
+    `destination` is a new file path, or an existing folder to use the document's own
+    name. Existing files are never overwritten.
+    """
+    document = call("GET", f"documents/{document_id}")
+    target = Path(destination).expanduser()
+    if target.is_dir():
+        target = target / Path(document["filename"]).name
+    if target.exists():
+        raise ValueError(f"{target} already exists; choose another destination")
+    if not target.parent.is_dir():
+        raise ValueError(f"The folder {target.parent} does not exist")
+    wanted = version or document["current"]["number"]
+    root, headers = service()
+    digest, size = hashlib.sha256(), 0
+    partial = target.with_name(f".{target.name}.partial")
+    try:
+        with httpx.stream(
+            "GET",
+            f"{root}documents/{document_id}/file",
+            params={"version": wanted},
+            headers=headers,
+            timeout=60,
+        ) as response:
+            if response.is_error:
+                response.read()
+                raise RuntimeError(
+                    f"Coordinator HTTP {response.status_code}: {error_detail(response)}"
+                )
+            with partial.open("xb") as output:
+                for block in response.iter_bytes():
+                    digest.update(block)
+                    size += len(block)
+                    output.write(block)
+            if digest.hexdigest() != response.headers.get("X-Document-SHA256"):
+                raise RuntimeError("The download was incomplete. Try again.")
+        # A hard link fails if the name appeared meanwhile, unlike a rename.
+        os.link(partial, target)
+    except httpx.RequestError:
+        raise RuntimeError("The download was interrupted. Try again.") from None
+    finally:
+        partial.unlink(missing_ok=True)
+    return {"path": str(target), "bytes": size, "version": wanted}
+
+
+def document_file(path: str | None, text: str | None, filename: str | None = None) -> dict:
+    """Request arguments for a new file, from this machine or from written text."""
+    if (path is None) == (text is None):
+        raise ValueError("Pass either path or text")
+    if text is not None:
+        return {"json": {"text": text, **({"filename": filename} if filename else {})}}
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise ValueError(f"{source} is not a file")
+    return {"files": {"file": (filename or source.name, source.read_bytes())}}
+
+
+@mcp.tool()
+def create_document(
+    project: str,
+    title: str,
+    path: str | None = None,
+    text: str | None = None,
+    filename: str | None = None,
+    description: str = "",
+) -> dict:
+    """Add a document to a project, from a file on this machine or from text.
+
+    With `text`, `filename` is required (for example decisions.md). A name already
+    used in the project answers HTTP 409: use save_document_version instead.
+    Never store passwords, keys or tokens in documents.
+    """
+    request = document_file(path, text, filename)
+    fields = {"project": project, "title": title, "description": description}
+    if "json" in request:
+        request["json"].update(fields)
+    else:
+        request["data"] = fields
+    return call("POST", "documents", timeout=60, **request)
+
+
+@mcp.tool()
+def save_document_version(
+    document_id: int, base_version: int, path: str | None = None, text: str | None = None
+) -> dict:
+    """Save a new version of a document; earlier versions are kept.
+
+    `base_version` is the version you read. If someone saved a newer one, this answers
+    HTTP 409: read it and merge before trying again.
+    """
+    request = document_file(path, text)
+    if "json" in request:
+        request["json"]["base_version"] = base_version
+    else:
+        request["data"] = {"base_version": str(base_version)}
+    return call("POST", f"documents/{document_id}/versions", timeout=60, **request)
 
 
 @mcp.tool()

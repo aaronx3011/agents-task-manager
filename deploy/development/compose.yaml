@@ -10,8 +10,8 @@ x-web: &web
     DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Generate once on the host, see scripts/deploy.sh}
     DATABASE_URL: postgresql://coordinator:${POSTGRES_PASSWORD:?Generated once on the host}@db:5432/coordinator
     REDIS_URL: redis://redis:6379/0
-    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,10.8.0.11,atm.aaron-henriquez.com}
-    DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-https://atm.aaron-henriquez.com,http://10.8.0.11:8000,http://localhost:8000}
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,10.8.0.13,atm.aaron-henriquez.com}
+    DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-https://atm.aaron-henriquez.com,http://10.8.0.13:8000,http://localhost:8000}
     DJANGO_SECURE_SSL_REDIRECT: "false"
     DJANGO_SECURE_COOKIES: "true"
     DJANGO_TRUST_PROXY: "true"
@@ -46,6 +46,11 @@ x-web: &web
     VOICE_TASK_AGENT: ${VOICE_TASK_AGENT:-}
     VOICE_MAX_CLIP_SECONDS: ${VOICE_MAX_CLIP_SECONDS:-600}
     VOICE_MAX_CLIP_BYTES: ${VOICE_MAX_CLIP_BYTES:-28801024}
+    # Document files: an S3-compatible bucket on another host, which may be off.
+    DOCUMENT_S3_ENDPOINT: ${DOCUMENT_S3_ENDPOINT:-}
+    DOCUMENT_S3_BUCKET: ${DOCUMENT_S3_BUCKET:-project-documents}
+    DOCUMENT_S3_ACCESS_KEY: ${DOCUMENT_S3_ACCESS_KEY:-}
+    DOCUMENT_S3_SECRET_KEY: ${DOCUMENT_S3_SECRET_KEY:-}
   restart: unless-stopped
   depends_on:
     db:

@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  FileText,
   Command,
   Layers3,
   LayoutGrid,
@@ -72,6 +73,7 @@ const Configuration = lazy(() => import("./Configuration"));
 const ActivityPage = lazy(() => import("./ActivityPage"));
 const Planning = lazy(() => import("./Planning"));
 const ChatRooms = lazy(() => import("./ChatRooms"));
+const Documents = lazy(() => import("./Documents"));
 const UsersPage = lazy(() =>
   import("./Users").then((module) => ({ default: module.UsersPage })),
 );
@@ -386,6 +388,17 @@ export default function App() {
             <MessagesSquare size={17} /> Chat rooms
           </button>
           <button
+            className={`nav-link ${location.section === "documents" ? "active" : ""}`}
+            onClick={() =>
+              navigate(
+                { section: "documents", document: null, task: null },
+                true,
+              )
+            }
+          >
+            <FileText size={17} /> Documents
+          </button>
+          <button
             className={`nav-link ${agentsOpen ? "subtle-active" : ""}`}
             onClick={() => {
               if (location.section !== "tasks") {
@@ -530,21 +543,23 @@ export default function App() {
                   ? "Voice agent"
                   : location.section === "chatrooms"
                     ? "Chat rooms"
-                    : location.section === "planning"
-                      ? project?.name || "Project planning"
-                      : location.section === "opencodes"
-                        ? "Connected OpenCodes"
-                        : location.section === "sessions"
-                          ? "Sessions"
-                          : location.section === "activity"
-                            ? "Activity"
-                            : location.section === "configuration"
-                              ? "Configuration"
-                              : location.section === "users"
-                                ? "Users & invites"
-                                : location.section === "account"
-                                  ? "Account"
-                                  : project?.name || "All projects"}
+                    : location.section === "documents"
+                      ? "Documents"
+                      : location.section === "planning"
+                        ? project?.name || "Project planning"
+                        : location.section === "opencodes"
+                          ? "Connected OpenCodes"
+                          : location.section === "sessions"
+                            ? "Sessions"
+                            : location.section === "activity"
+                              ? "Activity"
+                              : location.section === "configuration"
+                                ? "Configuration"
+                                : location.section === "users"
+                                  ? "Users & invites"
+                                  : location.section === "account"
+                                    ? "Account"
+                                    : project?.name || "All projects"}
               </strong>
             </div>
             <div className="topbar-actions">
@@ -610,6 +625,17 @@ export default function App() {
               Chat rooms
             </button>
             <button
+              aria-pressed={location.section === "documents"}
+              onClick={() =>
+                navigate(
+                  { section: "documents", document: null, task: null },
+                  true,
+                )
+              }
+            >
+              Documents
+            </button>
+            <button
               aria-pressed={location.section === "activity"}
               onClick={() =>
                 navigate({ section: "activity", task: null }, true)
@@ -672,6 +698,19 @@ export default function App() {
               fallback={<Loading label="Opening chat rooms…" />}
             >
               <ChatRooms project={filters.project} canManage={canManage} />
+            </Suspense>
+          ) : location.section === "documents" ? (
+            <Suspense
+              key="documents"
+              fallback={<Loading label="Opening documents…" />}
+            >
+              <Documents
+                projects={data?.projects || []}
+                project={filters.project}
+                document={location.document}
+                canWrite={canWrite}
+                navigate={navigate}
+              />
             </Suspense>
           ) : location.section === "planning" ? (
             <Suspense

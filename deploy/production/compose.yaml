@@ -60,6 +60,11 @@ x-web: &web
     VOICE_TASK_AGENT: ${VOICE_TASK_AGENT:-}
     VOICE_MAX_CLIP_SECONDS: ${VOICE_MAX_CLIP_SECONDS:-600}
     VOICE_MAX_CLIP_BYTES: ${VOICE_MAX_CLIP_BYTES:-28801024}
+    # Document files: an S3-compatible bucket on another host, which may be off.
+    DOCUMENT_S3_ENDPOINT: ${DOCUMENT_S3_ENDPOINT:-}
+    DOCUMENT_S3_BUCKET: ${DOCUMENT_S3_BUCKET:-project-documents}
+    DOCUMENT_S3_ACCESS_KEY: ${DOCUMENT_S3_ACCESS_KEY:-}
+    DOCUMENT_S3_SECRET_KEY: ${DOCUMENT_S3_SECRET_KEY:-}
   restart: unless-stopped
   depends_on:
     redis:

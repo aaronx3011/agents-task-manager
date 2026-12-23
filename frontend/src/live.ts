@@ -91,6 +91,10 @@ export function useLiveUpdates() {
             void client.invalidateQueries({ queryKey: ["chatrooms"] });
             return;
           }
+          if (message.subject === "documents") {
+            void client.invalidateQueries({ queryKey: ["documents"] });
+            return;
+          }
           // Ordinary worker snapshots do not refetch every conversation. The
           // overview polls; commands/interactions/failures still invalidate now.
           const urgent =
