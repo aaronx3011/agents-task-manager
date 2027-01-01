@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { isListOnly } from "./types";
 import type { LocationState } from "./types";
 
 function read(): LocationState {
@@ -49,7 +50,7 @@ function read(): LocationState {
       ready: params.get("ready") || "",
     },
     view:
-      params.get("view") === "list" || params.get("status") === "cancelled"
+      params.get("view") === "list" || isListOnly(params.get("status") || "")
         ? "list"
         : "kanban",
     ordering: params.get("ordering") || "priority",

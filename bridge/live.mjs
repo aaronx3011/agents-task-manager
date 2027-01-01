@@ -1,8 +1,13 @@
 // Ephemeral full-state overlays; durable writes/commands remain in HTTP sync.
 export class LiveSnapshots {
-  constructor({ coordinatorURL, worker, key, signal, connection, sessions, messageLimit, wake }) {
-    this.options = { coordinatorURL, worker, key, signal, connection, sessions, messageLimit, wake }
+  constructor({ coordinatorURL, worker, key, signal, connection, sessions, messageLimit, wake, minInterval = 1000 }) {
+    this.options = { coordinatorURL, worker, key, signal, connection, sessions, messageLimit, wake, minInterval }
     this.dirty = new Set()
+    // Each snapshot carries the session's whole recent history, so streaming
+    // tokens must not trigger one every 100 ms: at most one per session per
+    // minInterval, except terminal/permission/question changes (urgent).
+    this.urgent = new Set()
+    this.sentAt = new Map()
     this.states = new Map()
     this.bytes = 0
     this.busy = false
@@ -83,6 +88,7 @@ export class LiveSnapshots {
       (event.type === "message.updated" && event.properties?.info?.time?.completed)
     if (terminal || event.type.startsWith("permission.") || event.type.startsWith("question.")) {
       this.mark(sessionID)
+      if (sessionID) this.urgent.add(sessionID)
       this.options.wake()
     }
   }
@@ -91,8 +97,14 @@ export class LiveSnapshots {
     if (this.busy || !this.ready || this.options.signal.aborted) return
     this.busy = true
     try {
-      for (const id of [...this.dirty].slice(0, 8)) {
+      const now = Date.now()
+      const due = [...this.dirty].filter((id) =>
+        this.urgent.has(id) || now - (this.sentAt.get(id) ?? 0) >= this.options.minInterval)
+      for (const id of due.slice(0, 8)) {
         this.dirty.delete(id)
+        this.urgent.delete(id)
+        this.sentAt.set(id, now)
+        if (this.sentAt.size > 200) this.sentAt.delete(this.sentAt.keys().next().value)
         const session = this.options.sessions.get(id)
         if (!session) continue
         const history = await this.options.connection.messages(session, this.options.messageLimit)
@@ -111,6 +123,8 @@ export class LiveSnapshots {
     clearTimeout(this.retry)
     this.socket?.close()
     this.dirty.clear()
+    this.urgent.clear()
+    this.sentAt.clear()
     this.states.clear()
   }
 }

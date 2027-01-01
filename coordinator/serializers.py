@@ -70,7 +70,7 @@ class TaskSerializer(serializers.ModelSerializer):
     @extend_schema_field(OpenApiTypes.BOOL)
     def get_is_ready(self, obj):
         return (
-            obj.status == Task.Status.PENDING
+            obj.status in (Task.Status.PENDING, Task.Status.REMOVED)
             and obj.claimed_by_id is None
             and all(dependency.status == Task.Status.DONE for dependency in obj.depends_on.all())
         )
@@ -116,7 +116,9 @@ class ClaimNextSerializer(serializers.Serializer):
 
 class StatusUpdateSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
-        choices=["in_progress", "blocked", "review", "done", "cancelled"]
+        choices=["in_progress", "blocked", "review", "done", "cancelled", "removed", "pending"],
+        help_text="removed (any unfinished task) and pending (reopen a removed task) are "
+        "operator-only and release the claim.",
     )
     reason = serializers.CharField(required=False, allow_blank=True, max_length=20000)
     result_summary = serializers.CharField(required=False, allow_blank=True, max_length=50000)

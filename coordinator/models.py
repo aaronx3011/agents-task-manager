@@ -110,6 +110,8 @@ class TaskQuerySet(models.QuerySet):
         unfinished = Task.objects.filter(dependents__pk=OuterRef("pk")).exclude(
             status=Task.Status.DONE
         )
+        # Automatic claiming only picks pending work. A removed task is claimable
+        # explicitly (claim_task, a re-queued card) but never auto-picked (#queue-control).
         return self.filter(~Exists(unfinished), status=Task.Status.PENDING, claimed_by__isnull=True)
 
     def stale(self, minutes=15):
@@ -127,6 +129,10 @@ class Task(models.Model):
         REVIEW = "review", "Review"
         DONE = "done", "Done"
         CANCELLED = "cancelled", "Cancelled"
+        # Taken out of the queue by an operator. Behaves like pending (unclaimed,
+        # not finished, claimable explicitly, re-queueable) but is kept separate so
+        # it can be filtered and is never picked by claim_next_task.
+        REMOVED = "removed", "Removed"
 
     class HandoffMode(models.TextChoices):
         OFF = "off", "Off"
@@ -173,6 +179,10 @@ class Task(models.Model):
                 name="pending_tasks_unclaimed",
             ),
             models.CheckConstraint(
+                condition=~Q(status="removed") | Q(claimed_by__isnull=True),
+                name="removed_tasks_unclaimed",
+            ),
+            models.CheckConstraint(
                 condition=~Q(status="in_progress") | Q(claimed_by__isnull=False),
                 name="in_progress_tasks_claimed",
             ),
@@ -195,7 +205,7 @@ class Task(models.Model):
     @property
     def is_ready(self):
         return (
-            self.status == self.Status.PENDING
+            self.status in CLAIMABLE_STATUSES
             and self.claimed_by_id is None
             and not self.depends_on.exclude(status=self.Status.DONE).exists()
         )
@@ -204,6 +214,9 @@ class Task(models.Model):
         return TaskEvent.objects.create(
             task=self, agent=agent, event_type=event_type, message=message, actor_user=actor_user
         )
+
+
+CLAIMABLE_STATUSES = frozenset({Task.Status.PENDING, Task.Status.REMOVED})
 
 
 class TaskEvent(models.Model):

@@ -48,13 +48,32 @@ the first socket frame, never a URL parameter. Use HTTPS/WSS for remote workers.
 
 OpenCode SSE events mark dirty sessions. At most once per 100 ms sampling pass,
 the bridge reads the latest message window and sends replaceable full-state
-overlays. Intermediate `message.updated`, `message.part.updated`, and
+overlays, but each session at most once per second (`minInterval`) while tokens
+stream; idle/error/completion, permission and question events are sent at once.
+Resending whole histories 10 times a second per session previously saturated the
+coordinator and delayed worker syncs past the offline threshold. Intermediate `message.updated`, `message.part.updated`, and
 `message.part.delta` events are not individually stored in Django's event ring.
 The database receives changed message windows through the normal HTTP batch,
 every 5 seconds by default. Final/idle/error events, questions/permissions,
 256 KiB of accumulated message events, command wakeups, and command results
 request an earlier sync. There is still only one upload in flight, and a failed
-batch retains its identical body and acknowledgement semantics.
+batch retains its identical body and acknowledgement semantics — except HTTP 413:
+the bridge then drops that batch's message histories (re-read from OpenCode on a
+later tick), then halves its oldest events (counted in `dropped_events`), and
+retries immediately, so an oversized batch can never keep the worker offline.
+
+## Installing on a Mac (launchd)
+
+Every local worker runs this directory, copied to
+`~/.local/share/agent-ops/<name>-worker/runtime/` (including `node_modules`), with
+`worker.env` (0600, never printed or committed), `worker.sh`, `logs/` and a
+LaunchAgent `com.agentops.<name>-worker` (RunAtLoad + KeepAlive). Update by
+rsyncing `bridge/` (without tests) into `runtime/` and restarting with
+`launchctl kickstart -k gui/$(id -u)/com.agentops.<name>-worker`. Recommended
+settings: `POLL_INTERVAL_MS=5000`; `SESSION_LIMIT`/`MESSAGE_LIMIT` small (for
+example 10/20) unless long history windows are needed. The OpenCode worker
+previously ran a separately hand-patched runtime (`coordinator-worker.mjs`); it
+was replaced by this bridge on 2027-01-01 so all three workers share one code base.
 
 Live frames are capped at 256 KiB and socket buffering at 512 KiB. An oversized
 window signals a live gap rather than silently truncating messages; polling

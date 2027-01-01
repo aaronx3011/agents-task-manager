@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { ArrowDown, LockKeyhole, MoreHorizontal } from "lucide-react";
 import { get, query } from "./api";
-import { LABELS, LANES } from "./types";
+import { isListOnly, LABELS, LANES } from "./types";
 import type { Filters, Page, Status, Task } from "./types";
 import {
   Age,
@@ -186,7 +186,7 @@ export function Board({
 }) {
   const [selected, setSelected] = useState<Status>("pending");
   const mobileStatus = filters.status ? (filters.status as Status) : selected;
-  const lanes = filters.status === "cancelled" ? ["cancelled" as const] : LANES;
+  const lanes = isListOnly(filters.status) ? [filters.status as Status] : LANES;
   return (
     <div className="board-wrapper">
       <label className="mobile-lane-picker">

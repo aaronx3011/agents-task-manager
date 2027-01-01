@@ -182,7 +182,12 @@ def env_int(name, default):
 
 # OpenCode worker integration (#8 contract). Freshness of the last authenticated
 # sync decides bridge connectivity, not Agent.last_seen or task heartbeats.
-WORKER_OFFLINE_SECONDS = env_int("WORKER_OFFLINE_SECONDS", 10)
+# Bridges sync every few seconds; 10s flapped workers "offline" whenever one sync
+# waited behind other requests (issue: queue-control/worker-liveness). 45s keeps a
+# dead worker visible quickly without false offline states.
+WORKER_OFFLINE_SECONDS = env_int("WORKER_OFFLINE_SECONDS", 45)
+# Live WebSocket frames re-check worker/session authorization at most this often.
+WORKER_LIVE_AUTH_TTL = env_int("WORKER_LIVE_AUTH_TTL", 15)
 # Maximum commands a worker may keep in the queue for future dispatch.
 WORKER_COMMAND_QUEUE_CAP = env_int("WORKER_COMMAND_QUEUE_CAP", 100)
 

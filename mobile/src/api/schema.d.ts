@@ -1642,6 +1642,7 @@ export interface components {
      *     * `stop` - stop
      *     * `reorder` - reorder
      *     * `remove` - remove
+     *     * `reset` - reset
      *     * `archive` - archive
      *     * `pipe_create` - pipe_create
      *     * `pipe_approve` - pipe_approve
@@ -1660,6 +1661,7 @@ export interface components {
       | "stop"
       | "reorder"
       | "remove"
+      | "reset"
       | "archive"
       | "pipe_create"
       | "pipe_approve"
@@ -1993,12 +1995,42 @@ export interface components {
       review: number;
       done: number;
       cancelled: number;
+      removed: number;
     };
     StatusUpdateRequest: {
-      status: components["schemas"]["TaskStatusUpdateEnum"];
+      /**
+       * @description removed (any unfinished task) and pending (reopen a removed task) are operator-only and release the claim.
+       *
+       *     * `in_progress` - in_progress
+       *     * `blocked` - blocked
+       *     * `review` - review
+       *     * `done` - done
+       *     * `cancelled` - cancelled
+       *     * `removed` - removed
+       *     * `pending` - pending
+       */
+      status: components["schemas"]["StatusUpdateStatusEnum"];
       reason?: string;
       result_summary?: string;
     };
+    /**
+     * @description * `in_progress` - in_progress
+     *     * `blocked` - blocked
+     *     * `review` - review
+     *     * `done` - done
+     *     * `cancelled` - cancelled
+     *     * `removed` - removed
+     *     * `pending` - pending
+     * @enum {string}
+     */
+    StatusUpdateStatusEnum:
+      | "in_progress"
+      | "blocked"
+      | "review"
+      | "done"
+      | "cancelled"
+      | "removed"
+      | "pending";
     Task: {
       readonly id: number;
       title: string;
@@ -2082,20 +2114,17 @@ export interface components {
      *     * `review` - Review
      *     * `done` - Done
      *     * `cancelled` - Cancelled
+     *     * `removed` - Removed
      * @enum {string}
      */
     TaskStatusEnum:
-      "pending" | "in_progress" | "blocked" | "review" | "done" | "cancelled";
-    /**
-     * @description * `in_progress` - in_progress
-     *     * `blocked` - blocked
-     *     * `review` - review
-     *     * `done` - done
-     *     * `cancelled` - cancelled
-     * @enum {string}
-     */
-    TaskStatusUpdateEnum:
-      "in_progress" | "blocked" | "review" | "done" | "cancelled";
+      | "pending"
+      | "in_progress"
+      | "blocked"
+      | "review"
+      | "done"
+      | "cancelled"
+      | "removed";
     Token: {
       id: number;
       name: string;
@@ -4360,7 +4389,8 @@ export interface operations {
                 | "blocked"
                 | "review"
                 | "done"
-                | "cancelled";
+                | "cancelled"
+                | "removed";
               /** @description Search task titles/descriptions or numeric task ID. */
               q?: string;
               /** @description Page size between1 and20; default10. */

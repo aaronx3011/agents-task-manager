@@ -362,6 +362,7 @@ const STATUS_TONES: Record<string, Tone> = {
   review: "accent",
   done: "muted",
   cancelled: "muted",
+  removed: "muted",
 };
 
 export function Badge({ status, label }: { status: string; label?: string }) {

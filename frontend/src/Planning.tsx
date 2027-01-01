@@ -7,6 +7,7 @@ import {
   Play,
   Plus,
   Settings,
+  RotateCcw,
   Square,
   X,
 } from "lucide-react";
@@ -123,6 +124,8 @@ interface Plan {
   jobs: Job[];
   playing: boolean;
   pause_reason: string;
+  // Why a playing queue is not advancing (e.g. its worker is offline); "" otherwise.
+  waiting_reason?: string;
   pipes: PipeView[];
 }
 type Navigate = (
@@ -572,9 +575,8 @@ function ProjectPlanning({
         </div>
         <span className="planning-status" role="status">
           {data.playing
-            ? active
-              ? `Running: ${active.title}`
-              : "Waiting for worker sync"
+            ? data.waiting_reason ||
+              (active ? `Running: ${active.title}` : "Waiting for worker sync")
             : data.pause_reason || "Queue paused"}
         </span>
         <fieldset className="role-fieldset" disabled={!canWrite}>
@@ -593,6 +595,26 @@ function ProjectPlanning({
               onClick={() => void mutate({ operation: "stop" })}
             >
               <Square size={14} /> Stop current
+            </button>
+          )}
+          {data.jobs.some((job) =>
+            ["queued", "running", "failed"].includes(job.status),
+          ) && (
+            <button
+              disabled={busy}
+              title="Remove every queued, running and failed job; their tasks become Removed"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Reset this queue? Every queued, running and failed job is removed, " +
+                      "running sessions are interrupted and their tasks become Removed " +
+                      "(they can be queued again).",
+                  )
+                )
+                  void mutate({ operation: "reset" });
+              }}
+            >
+              <RotateCcw size={14} /> Reset queue
             </button>
           )}
         </fieldset>
@@ -969,15 +991,25 @@ function ProjectPlanning({
                           )}
                         </button>
                       ))}
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void mutate({ operation: "remove", job_id: job.id })
-                        }
-                      >
-                        Remove
-                      </button>
                     </>
+                  )}
+                  {["queued", "running", "failed"].includes(job.status) && (
+                    <button
+                      disabled={busy || !canWrite}
+                      title="Take this job out of the queue; its task becomes Removed"
+                      onClick={() => {
+                        if (
+                          job.status === "queued" ||
+                          window.confirm(
+                            `Remove ${job.status} job "${job.title}"? Its session is ` +
+                              "interrupted if reachable and its task becomes Removed.",
+                          )
+                        )
+                          void mutate({ operation: "remove", job_id: job.id });
+                      }}
+                    >
+                      Remove
+                    </button>
                   )}
                   {job.session && (
                     <button onClick={() => session(job)}>Open session</button>

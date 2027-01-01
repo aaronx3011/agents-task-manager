@@ -246,7 +246,7 @@ export function startWorker(input) {
      inFlight = {
        id: batchID,
        completed,
-       body: JSON.stringify(sanitizeSync({
+       envelope: sanitizeSync({
           worker: workerID,
           protocol_version: 1,
           meta: {
@@ -279,9 +279,31 @@ export function startWorker(input) {
            events: queue.splice(0, EVENT_BUFFER),
           results: completed,
           cursor: { after: eventCursor, batch_id: batchID },
-         })),
+         }),
      }
+     inFlight.body = JSON.stringify(inFlight.envelope)
      await deliver()
+   }
+
+   // A rejected (413) batch would otherwise be retried byte-for-byte forever and
+   // keep the worker offline. Drop message histories first (they are re-read
+   // from OpenCode later), then trim the oldest events (counted as dropped).
+   function shrinkInFlight() {
+     const envelope = inFlight?.envelope
+     if (!envelope) return false
+     if (envelope.updates.length) {
+       for (const update of envelope.updates) messages.delete(update.sessionID)
+       console.error(`[${workerID}] Sync: HTTP 413; retrying without ${envelope.updates.length} message histories`)
+       envelope.updates = []
+     } else if (envelope.events.length > 1) {
+       const keep = Math.floor(envelope.events.length / 2)
+       dropped += envelope.events.length - keep
+       envelope.meta.dropped_events = dropped
+       console.error(`[${workerID}] Sync: HTTP 413; dropping ${envelope.events.length - keep} oldest events`)
+       envelope.events = envelope.events.slice(-keep)
+     } else return false
+     inFlight.body = JSON.stringify(envelope)
+     return true
    }
 
    async function deliver() {
@@ -293,6 +315,11 @@ export function startWorker(input) {
          redirect: "error",
          body: inFlight.body,
        })
+       if (response.status === 413 && shrinkInFlight()) {
+         // Retried immediately with the smaller body; the worker stays online.
+         scheduler.wake()
+         return
+       }
        if (!response.ok) throw new Error(`Coordinator HTTP ${response.status}`)
        const payload = await response.json()
        const commands = payload?.commands

@@ -51,7 +51,7 @@ import { useLocationState } from "./location";
 import { useSessionLibrary } from "./session-library";
 import { TaskList } from "./TaskList";
 import { ModalBoundary } from "./ModalBoundary";
-import { LABELS, STATUSES } from "./types";
+import { isListOnly, LABELS, STATUSES } from "./types";
 import type { Agent } from "./types";
 import {
   Age,
@@ -803,7 +803,7 @@ export default function App() {
                 <div className="view-tabs" role="group" aria-label="Task view">
                   <button
                     aria-pressed={location.view === "kanban"}
-                    disabled={filters.status === "cancelled"}
+                    disabled={isListOnly(filters.status)}
                     onClick={() => change({ view: "kanban" })}
                   >
                     <LayoutGrid size={15} />
@@ -882,7 +882,7 @@ export default function App() {
                   onChange={(event) =>
                     filter({
                       status: event.target.value,
-                      ...(event.target.value === "cancelled"
+                      ...(isListOnly(event.target.value)
                         ? { view: "list" }
                         : {}),
                     })
@@ -971,6 +971,17 @@ export default function App() {
                         }
                       >
                         {data?.counts.cancelled} cancelled · view list
+                      </button>
+                    )}
+                  {location.view === "kanban" &&
+                    Boolean(data?.counts.removed) && (
+                      <button
+                        className="summary-note"
+                        onClick={() =>
+                          filter({ view: "list", status: "removed" })
+                        }
+                      >
+                        {data?.counts.removed} removed · view list
                       </button>
                     )}
                 </div>
