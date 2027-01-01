@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -17,6 +17,8 @@ import { api, ApiError, unwrap } from "./api-client";
 import type { Schemas } from "./api-client";
 import { Age, Empty, ErrorState, Loading } from "./ui";
 import "./documents.css";
+
+const PdfReader = lazy(() => import("./PdfReader"));
 
 type Navigate = (
   changes: Record<string, string | number | null>,
@@ -57,6 +59,9 @@ function Problem({ error }: { error: Error | null }) {
     </p>
   ) : null;
 }
+function fileUrl(id: number, version: Version) {
+  return `/api/v1/documents/${id}/file?version=${version.number}`;
+}
 function FileLink({
   id,
   version,
@@ -75,11 +80,7 @@ function FileLink({
       </button>
     );
   return (
-    <a
-      className="button secondary"
-      href={`/api/v1/documents/${id}/file?version=${version.number}`}
-      download
-    >
+    <a className="button secondary" href={fileUrl(id, version)} download>
       {children}
     </a>
   );
@@ -383,6 +384,14 @@ function DocumentPage({
           />
         ) : ACCEPTED_TEXT.test(version.content_type) ? (
           <Preview document={document} version={version} />
+        ) : version.content_type === "application/pdf" ? (
+          <Suspense fallback={<Loading label="Starting PDF viewer…" />}>
+            <PdfReader
+              key={version.number}
+              source={fileUrl(id, version)}
+              unavailable="This PDF can’t be shown here. Download it to open it."
+            />
+          </Suspense>
         ) : (
           <Empty
             title="No preview for this file"

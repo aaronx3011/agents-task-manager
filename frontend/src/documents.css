@@ -219,6 +219,11 @@
   padding: 20px;
   min-width: 0;
 }
+/* A fixed height keeps the page still while turning PDF pages. */
+.doc-preview .docs-viewport {
+  height: 75dvh;
+  margin-top: 12px;
+}
 .doc-text {
   max-width: 82ch;
   overflow-wrap: anywhere;

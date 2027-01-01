@@ -4,10 +4,18 @@ import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { getDocument, GlobalWorkerOptions, TextLayer } from "pdfjs-dist";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import "./pdf-reader.css";
 
 GlobalWorkerOptions.workerSrc = worker;
 
-export default function PdfReader({ source }: { source: File | string }) {
+export default function PdfReader({
+  source,
+  unavailable = "Preview unavailable. Open the original, or download it and use Open PDF.",
+}: {
+  source: File | string;
+  /** Shown when a linked PDF can't be fetched or read. */
+  unavailable?: string;
+}) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -27,7 +35,7 @@ export default function PdfReader({ source }: { source: File | string }) {
             reason?.name === "PasswordException"
               ? "This PDF is password protected. Open it in your device’s PDF reader."
               : typeof source === "string"
-                ? "Preview unavailable. Open the original, or download it and use Open PDF."
+                ? unavailable
                 : "Could not read this file. Choose a valid PDF.",
           );
       });
@@ -36,7 +44,7 @@ export default function PdfReader({ source }: { source: File | string }) {
       void loading.destroy();
       if (typeof source !== "string") URL.revokeObjectURL(url);
     };
-  }, [source]);
+  }, [source, unavailable]);
   if (error) return <p role="alert">{error}</p>;
   if (!pdf) return <p role="status">Loading PDF…</p>;
   return <Pages pdf={pdf} />;

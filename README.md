@@ -531,8 +531,9 @@ and the page recovers by itself when the host returns.
 | `create_document(project, title, path or text)` | Add a document |
 | `save_document_version(document_id, base_version, path or text)` | Save a new version; 409 if someone saved first |
 
-Viewers read; members and agents add and edit; only people remove. Files are always
-downloaded, never shown as pages on this origin. The limit is `DOCUMENT_MAX_BYTES`.
+Viewers read; members and agents add and edit; only people remove. Text and PDF files
+are previewed in the page (PDFs are drawn by `PdfReader.tsx`); other files are download
+only. The file endpoint always answers as a download, never as a page on this origin. The limit is `DOCUMENT_MAX_BYTES`.
 
 Operation:
 

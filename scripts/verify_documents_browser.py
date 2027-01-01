@@ -233,6 +233,25 @@ def check(origin, sessions, storage, folder, evidence):
         expect(view.get_by_role("alert")).to_contain_text("already has a document named guide.md")
         view.get_by_role("button", name="Close").click()
 
+        # A stored PDF opens in the page, and a broken one says so.
+        printer = browser.new_page()
+        printer.set_content('<h1 style="break-after:page">Chapter one</h1><h1>Chapter two</h1>')
+        manual, broken = folder / "manual.pdf", folder / "broken.pdf"
+        manual.write_bytes(printer.pdf())
+        broken.write_bytes(b"not a pdf")
+        printer.close()
+        for path in (manual, broken):
+            add(path, "beta")
+            if path is manual:
+                expect(preview.locator(".docs-text")).to_contain_text("Chapter one")
+                page.screenshot(path=str(evidence / "documents-pdf.png"))
+                preview.get_by_role("button", name="Next PDF page").click()
+                expect(preview.locator(".docs-text")).to_contain_text("Chapter two")
+            else:
+                expect(preview.get_by_role("alert")).to_contain_text("can’t be shown here")
+            view.get_by_role("button", name="Remove").click()
+            view.locator(".doc-confirm").get_by_role("button", name="Remove").click()
+
         # 5. Search and project filter.
         rows = view.locator(".doc-list li")
         expect(rows).to_have_count(2)
