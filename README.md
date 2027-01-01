@@ -548,6 +548,21 @@ Operation:
 - Checks: `tests/test_documents.py` and `scripts/verify_documents_browser.py`, which
   switches the storage off half way.
 
+## Documentation page and PDF viewer
+
+**Documentation** (`/?section=documentation`) reads PDFs inside the dashboard, with
+page navigation, zoom and selectable text. It is separate from **Documents**, which
+stores files on the server.
+
+- **Open PDF** reads a file from the device. It stays in the browser; nothing is uploaded.
+- **Project references** lists each project's `docs_path`. An HTTP(S) link ending in
+  `.pdf` gets **View PDF**; other links open in a new tab, and local paths are only shown.
+  The browser fetches the PDF directly, so a site that forbids cross-origin reads shows
+  "Preview unavailable" with a link to the original.
+
+Source: `frontend/src/Documentation.tsx`, `frontend/src/PdfReader.tsx` (`pdfjs-dist`, loaded
+only when a PDF is opened). Check: `scripts/verify_documentation_browser.py`.
+
 ## Notion mirror
 
 The `notion-sync` service mirrors every project and task into the Notion
