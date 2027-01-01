@@ -1,6 +1,7 @@
 """Multi-stage pipes: ordered stages, handoff, retries and checkpoints (#437)."""
 
 import re
+from datetime import timedelta
 
 import pytest
 from django.contrib.auth.models import User
@@ -10,11 +11,13 @@ from django.utils import timezone
 from coordinator import services
 from coordinator.models import (
     Agent,
+    PendingInteraction,
     Pipe,
     PipeStage,
     PlanningCard,
     PlanningJob,
     ProjectPlan,
+    Task,
 )
 
 pytestmark = pytest.mark.django_db
@@ -654,3 +657,40 @@ def test_remove_waiting_pipe_cancels_jobs_and_archives(setup):
     assert any(item["pipe"] == pipe.pk for item in board["jobs"])  # history kept
     summary = services.voice_queue_read(plan.project)
     assert all(item["pipe"] != pipe.pk for item in summary["pipes"])
+
+
+def test_pipe_waits_for_permission_then_recovers_disconnected_session(setup):
+    staff, workers, plan, clients = setup
+    pipe = create_pipe(staff, plan, stage_payload(workers, approval_after=1))
+    launch_stage(clients, "worker-plan", "ses_plan")
+    job = PlanningJob.objects.get(status="running")
+    task = job.attempt.task
+    old = timezone.now() - timedelta(hours=2)
+    Task.objects.filter(pk=task.pk).update(heartbeat_at=old)
+    interaction = PendingInteraction.objects.create(
+        worker=job.worker,
+        remote_session_id="ses_plan",
+        kind="permission",
+        request_id="permission-1",
+        last_seen_at=timezone.now(),
+    )
+    assert services.release_stale_tasks() == 0
+    PendingInteraction.objects.filter(pk=interaction.pk).update(last_seen_at=old)
+    assert services.release_stale_tasks() == 1
+    plan.refresh_from_db()
+    assert not plan.playing and "timed out" in plan.pause_reason
+    sync_worker(clients["worker-plan"], "worker-plan")
+    plan.refresh_from_db()
+    pipe.refresh_from_db()
+    assert not plan.playing and "timed out" in plan.pause_reason
+    assert pipe.status == Pipe.Status.RUNNING
+    assert mutate(staff, plan, "play").status_code == 200
+    task.refresh_from_db()
+    assert task.claimed_by_id == job.attempt.owner_id
+    assert sync_worker(clients["worker-plan"], "worker-plan").json()["commands"] == []
+    report_stage(clients, "worker-plan", job, "done", "Plan verified")
+    sync_worker(clients["worker-plan"], "worker-plan")
+    pipe.refresh_from_db()
+    assert pipe.status == Pipe.Status.AWAITING_APPROVAL
+    assert services.release_stale_tasks() == 0
+    assert mutate(staff, plan, "pipe_approve", pipe_id=pipe.pk).status_code == 200

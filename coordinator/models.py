@@ -148,6 +148,15 @@ class Task(models.Model):
     claimed_by = models.ForeignKey(
         Agent, null=True, blank=True, on_delete=models.PROTECT, related_name="tasks"
     )
+    # Only an automatic timeout grants the running job a chance to recover.
+    expired_job = models.ForeignKey(
+        "PlanningJob",
+        null=True,
+        blank=True,
+        editable=False,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
     claimed_at = models.DateTimeField(null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
     depends_on = models.ManyToManyField(

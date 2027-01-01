@@ -274,6 +274,20 @@ def coordinator(monkeypatch, agent_clients):
 
 
 @pytest.mark.django_db
+def test_task_discovery_through_mcp(coordinator, project):
+    first = tools.create_task("Keyboard help", "coordinator")
+    second = tools.create_task("Navigation", "coordinator", description="Keyboard shortcuts")
+    tools.create_task("Spacing", "coordinator")
+    page = tools.list_tasks("coordinator", q="keyboard", ordering="-updated_at", limit=1)
+    assert page["count"] == 2
+    assert [item["id"] for item in page["items"]] == [second["id"]]
+    by_id = tools.list_tasks(q=f"#{first['id']}", ready_only=True)
+    assert [item["id"] for item in by_id["items"]] == [first["id"]]
+    tools.claim_task(first["id"])
+    assert tools.list_tasks(q="keyboard", claimed_by="__unclaimed__")["count"] == 1
+
+
+@pytest.mark.django_db
 def test_handoff_mode_round_trips_through_the_mcp_tools(coordinator, project):
     from coordinator.models import Task
 
@@ -464,6 +478,7 @@ def test_stdio_protocol_registers_all_tools():
                     schemas = {tool.name: tool.inputSchema for tool in result.tools}
                     # Clients must see the hand-off choices and that only task_id
                     # is required, or they cannot form a valid update_task call.
+                    assert {"q", "ordering"} <= schemas["list_tasks"]["properties"].keys()
                     update = schemas["update_task"]
                     assert update["required"] == ["task_id"]
                     assert handoff_choices(update["properties"]["handoff_mode"]) == [

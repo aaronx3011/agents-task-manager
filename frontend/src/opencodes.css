@@ -220,7 +220,7 @@
   overflow-wrap: anywhere;
 }
 .oc-messages {
-  max-height: 650px;
+  max-height: min(650px, 60dvh);
   overflow-y: auto;
   overflow-wrap: anywhere;
   padding: 0 4px;

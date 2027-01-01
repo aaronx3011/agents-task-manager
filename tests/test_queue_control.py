@@ -5,6 +5,7 @@ out of a project queue whatever its worker's connectivity, and the task it held
 becomes "removed" (unclaimed, re-queueable, never auto-claimed).
 """
 
+import re
 from datetime import timedelta
 
 import pytest
@@ -207,3 +208,60 @@ def test_removal_cancels_undelivered_commands(setup, agent_clients):
     assert mutate(staff, plan, "remove", job_id=job.pk).status_code == 200
     command = WorkerCommand.objects.get(pk=job.attempt.create_command_id)
     assert command.status == "error" and "Cancelled before delivery" in command.error
+
+
+def expire(client, setup):
+    _, create = start(setup, client)
+    accept(client, create)
+    job = PlanningJob.objects.get(status="running")
+    Task.objects.filter(pk=job.attempt.task_id).update(
+        heartbeat_at=timezone.now() - timedelta(minutes=16)
+    )
+    assert services.release_stale_tasks() == 1
+    return job
+
+
+def test_expired_claim_waits_for_operator_and_play_restores_it(setup, agent_clients):
+    staff, worker, plan = setup
+    job = expire(agent_clients[0], setup)
+    sync(agent_clients[0])
+    plan.refresh_from_db()
+    job.refresh_from_db()
+    assert job.status == "running" and not plan.playing and "timed out" in plan.pause_reason
+    assert mutate(staff, plan, "play").status_code == 200
+    task = Task.objects.get(pk=job.attempt.task_id)
+    assert task.claimed_by_id == job.attempt.owner_id and task.expired_job_id is None
+    assert sync(agent_clients[0]).json()["commands"] == []  # no second session
+
+
+@pytest.mark.parametrize("how", ["job", "task"])
+def test_removed_work_cannot_be_reclaimed_by_its_expired_job(setup, agent_clients, how):
+    staff, worker, plan = setup
+    job = expire(agent_clients[0], setup)
+    task = job.attempt.task
+    if how == "job":
+        assert mutate(staff, plan, "remove", job_id=job.pk).status_code == 200
+    else:
+        assert set_status(staff, task, "removed").status_code == 200
+    job.refresh_from_db()
+    token = re.search(r"token=([\w-]+)", job.prompt).group(1)
+    late = agent_clients[0].post(
+        f"/api/planning/jobs/{job.pk}/report",
+        {"token": token, "status": "done", "summary": "Late"},
+        content_type="application/json",
+    )
+    assert late.status_code == 409
+    task.refresh_from_db()
+    assert task.status == Task.Status.REMOVED
+    assert task.claimed_by_id is None and task.expired_job_id is None
+
+
+def test_admin_can_remove_a_claimed_task(setup, project):
+    staff, worker, plan = setup
+    task = services.create_task(None, project, "Claimed work", human_actor="planner")
+    services.claim_task(worker.agent, task.pk)
+    task.refresh_from_db()
+    task.status = Task.Status.REMOVED
+    services.admin_save_task(task, ["status"], [], "planner")
+    task.refresh_from_db()
+    assert task.status == Task.Status.REMOVED and task.claimed_by_id is None

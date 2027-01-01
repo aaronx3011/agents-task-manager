@@ -54,6 +54,7 @@ export function startWorker(input) {
   let models = []
   let agents = []
   let catalogAt = 0
+  let catalogRefresh
   let eventCursor = 0
   let inFlight = null
   let localConnected = false
@@ -111,6 +112,48 @@ export function startWorker(input) {
     }
   }
 
+  function refreshCatalog() {
+    if (catalogRefresh || Date.now() - catalogAt <= 60000) return
+    // Catalog discovery is optional metadata, not a liveness probe. A slow
+    // provider must neither hold up sync nor mark the local runtime unavailable.
+    // Rate-limit failures too, keeping the last successfully observed catalog.
+    catalogAt = Date.now()
+    catalogRefresh = (async () => {
+      try {
+        const catalog = await connection.request("/provider")
+        models = catalog.all
+          .filter((provider) => catalog.connected.includes(provider.id))
+          .flatMap((provider) =>
+            Object.entries(provider.models).map(([id, model]) => ({
+              providerID: provider.id,
+              modelID: id,
+              name: model.name ?? id,
+            })),
+          )
+        try {
+          const list = await connection.request("/agent")
+          if (Array.isArray(list)) {
+            agents = list
+              .filter((agent) => agent && typeof agent.name === "string" && agent.name)
+              .map((agent) => ({
+                name: agent.name,
+                description: agent.description ?? "",
+                mode: agent.mode,
+                builtIn: agent.builtIn === true,
+              }))
+          }
+        } catch {
+          // Keep the last discovered agents if optional discovery fails.
+        }
+      } catch (cause) {
+        if (!controller.signal.aborted) console.error(`[${workerID}] Catalog: ${cause.message}`)
+      } finally {
+        catalogRefresh = undefined
+        if (!controller.signal.aborted) scheduler.wake()
+      }
+    })()
+  }
+
   async function tick() {
     if (inFlight) return deliver()
     const updates = []
@@ -123,36 +166,9 @@ export function startWorker(input) {
       if (!embedded && version !== "1.18.32") {
         throw new Error("Unsupported OpenCode API: verified version is 1.18.32")
       }
-      if (Date.now() - catalogAt > 60000) {
-        if (embedded) models = await connection.catalog()
-        else {
-          const catalog = await connection.request("/provider")
-          models = catalog.all
-            .filter((provider) => catalog.connected.includes(provider.id))
-            .flatMap((provider) =>
-              Object.entries(provider.models).map(([id, model]) => ({
-                providerID: provider.id,
-                modelID: id,
-                name: model.name ?? id,
-              })),
-            )
-          try {
-            const list = await connection.request("/agent")
-            if (Array.isArray(list)) {
-              agents = list
-                .filter((agent) => agent && typeof agent.name === "string" && agent.name)
-                .map((agent) => ({
-                  name: agent.name,
-                  description: agent.description ?? "",
-                  mode: agent.mode,
-                  builtIn: agent.builtIn === true,
-                }))
-            }
-          } catch {
-            // Agent discovery is optional; task prompts still use the worker default.
-            agents = []
-          }
-        }
+      if (!embedded) refreshCatalog()
+      else if (Date.now() - catalogAt > 60000) {
+        models = await connection.catalog()
         catalogAt = Date.now()
       }
       let filtered
@@ -361,6 +377,7 @@ export function startWorker(input) {
       await scheduler.wait(options.interval)
     }
     await streaming
+    await catalogRefresh
   })()
   return { workerID, done, stop: () => controller.abort() }
 }

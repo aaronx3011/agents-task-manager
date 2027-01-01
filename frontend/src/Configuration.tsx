@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, KeyRound, RefreshCw, UserPlus, Users } from "lucide-react";
 import { post } from "./api";
 import { api, unwrap } from "./api-client";
-import { Age, Empty, ErrorState, Loading } from "./ui";
+import { AGENT_AWAY_MS } from "./types";
+import { Age, Empty, ErrorState, Loading, useNow } from "./ui";
 import "./configuration.css";
 
 interface RegisteredAgent {
@@ -101,6 +102,15 @@ function ConnectionDetails({ credentials }: { credentials: Credentials }) {
       </p>
     </div>
   );
+}
+
+function AgentPresence({ agent }: { agent: RegisteredAgent }) {
+  const now = useNow();
+  if (!agent.is_active) return <span className="muted">Disabled</span>;
+  if (!agent.last_seen) return <span className="muted">Not seen</span>;
+  if (now - Date.parse(agent.last_seen) > AGENT_AWAY_MS)
+    return <span className="muted">Away</span>;
+  return <span className="config-active">Seen recently</span>;
 }
 
 export default function Configuration() {
@@ -285,11 +295,10 @@ export default function Configuration() {
               {agents.data.items.map((agent) => (
                 <li key={agent.id}>
                   <strong>{agent.name}</strong>
-                  <span className={agent.is_active ? "config-active" : "muted"}>
-                    {agent.is_active ? "Active" : "Inactive"}
-                  </span>
+                  <AgentPresence agent={agent} />
                   <span className="muted">
-                    Last seen: <Age value={agent.last_seen} />
+                    API access {agent.is_active ? "enabled" : "disabled"} · Last
+                    seen: <Age value={agent.last_seen} />
                   </span>
                 </li>
               ))}

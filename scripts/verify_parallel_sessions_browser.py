@@ -118,6 +118,21 @@ def main():
                 total=0,
                 counts={},
             )
+        elif path == "/api/agents":
+            body = {
+                "count": 4,
+                "items": [
+                    dict(id=i, name=name, is_active=name != "disabled", last_seen=seen)
+                    for i, (name, seen) in enumerate(
+                        [
+                            ("recent", "2026-11-18T23:59:00Z"),
+                            ("old", "2026-11-17T00:00:00Z"),
+                            ("new", None),
+                            ("disabled", None),
+                        ]
+                    )
+                ],
+            }
         elif path == "/api/workers":
             body = {"count": 3, "items": [worker(name) for name in names]}
         elif path == "/api/commands":
@@ -232,6 +247,10 @@ def main():
             context.route_web_socket("**/ws/dashboard/", connected)
             page = context.new_page()
             page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(origin + "/?section=configuration")
+            rows = page.locator(".config-agent-list li")
+            for i, label in enumerate(["Seen recently", "Away", "Not seen", "Disabled"]):
+                expect(rows.nth(i)).to_contain_text(label)
             page.goto(origin + "/?section=sessions")
             page.get_by_role("button", name="Parallel pins", exact=True).click()
             page.get_by_role("button", name="Pin most recently active sessions").click()
@@ -274,6 +293,15 @@ def main():
             expect(beta.get_by_label("Message to OpenCode")).to_have_value("")
             assert commands[-1]["client_request_id"] == request_id
             alpha = page.get_by_label("Pinned alpha shared", exact=True)
+            viewport = alpha.locator(".oc-messages")
+            expect(viewport.locator(".oc-message").first).to_be_attached()
+            viewport.evaluate("el => el.scrollTop = el.scrollHeight - el.clientHeight - 40")
+            expect(alpha.get_by_role("button", name="Latest messages")).to_be_visible(timeout=2500)
+            snapshot(sockets[-1], "alpha", "New message while reading")
+            expect(viewport).to_contain_text("New message while reading")
+            assert viewport.evaluate("el => el.scrollHeight - el.clientHeight - el.scrollTop > 20")
+            alpha.get_by_role("button", name="Latest messages").click()
+            expect(alpha.get_by_role("button", name="Latest messages")).to_have_count(0)
             while alpha.locator(".oc-message").count() < 50:
                 previous = alpha.locator(".oc-message").count()
                 # Pointer auto-scroll also loads history. Invoke the button's

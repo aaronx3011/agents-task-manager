@@ -6,6 +6,38 @@ import { join } from "node:path"
 import { CodexConnection } from "./codex.mjs"
 import { CommandReceipts } from "./receipts.mjs"
 
+test("failed Codex turns clear busy and emit only safe dashboard diagnostics", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "codex-worker-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const conn = new CodexConnection({ workspaceRoot: root, stateDirectory: root, sessionLimit: 1, messageLimit: 20 })
+  const session = await conn.execute({ action: "create" }, [])
+  conn.threads.set("thread", session.id)
+  const frames = []
+  const send = (method, params) => conn.observe({ method, params: { threadId: "thread", ...params } },
+    (frame) => frames.push(frame))
+  const error = { message: "Request blocked by safety policy. Bearer SECRET", additionalDetails: "SECRET" }
+  for (const id of ["direct", "notification", "unknown"]) {
+    send("turn/started", { turn: { id } })
+    assert.equal(conn.snapshot().sessions[0].status, "busy")
+    if (id === "notification") send("error", { turnId: id, error, willRetry: false })
+    send("turn/completed", { turn: { id, status: "failed", error: id === "direct" ? error : { message: "SECRET" } } })
+    assert.equal(conn.snapshot().sessions[0].status, "idle")
+    assert.equal(frames.at(-1).payload.properties.status.type, "idle")
+    assert.equal(frames.at(-2).payload.type, "session.error")
+    const { message } = frames.at(-2).payload.properties.error.data
+    assert.match(message, id === "unknown" ? /^Codex turn failed/ : /provider safety policy/)
+  }
+  assert.doesNotMatch(JSON.stringify([frames, conn.snapshot(), await conn.messages(session, 20)]), /SECRET|Bearer/)
+
+  const text = "a".repeat(7000) + "end"
+  send("item/completed", { item: { type: "userMessage", id: "u", content: [{ type: "text", text }] } })
+  send("item/started", { item: { type: "agentMessage", id: "a", text: "" } })
+  send("item/agentMessage/delta", { itemId: "a", delta: text })
+  assert.deepEqual((await conn.messages(session, 20)).map((m) => m.parts[0].text), [text, text])
+  send("item/completed", { item: { type: "agentMessage", id: "a", text: text.repeat(6) } })
+  assert.match((await conn.messages(session, 1))[0].parts[0].text, /Message truncated by ATM/)
+})
+
 test("Codex projects are scoped and approval decisions bind to the requesting session", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "codex-worker-"))
   t.after(() => rmSync(root, { recursive: true, force: true }))

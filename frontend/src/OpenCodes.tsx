@@ -1309,12 +1309,16 @@ function SessionPanel({
       <div
         className="oc-messages"
         aria-live="off"
+        role="region"
+        tabIndex={0}
         aria-label="Conversation messages"
         ref={viewport}
         onScroll={(event) => {
           const node = event.currentTarget;
+          // Even a small upward scroll should pause live following. Allow only
+          // rounding error at the bottom of a fractional-pixel viewport.
           const nearBottom =
-            node.scrollHeight - node.scrollTop - node.clientHeight < 80;
+            node.scrollHeight - node.scrollTop - node.clientHeight <= 1;
           follow.current = nearBottom;
           setFollowing(nearBottom);
           if (node.scrollTop < 80 && node.scrollTop < lastTop.current)

@@ -286,13 +286,20 @@ class TestSyncApplies:
                 {
                     "type": "session.error",
                     "sessionID": "ses_1",
-                    "payload": {"properties": {"error": {"data": {"message": "boom"}}}},
-                }
+                    "payload": {
+                        "payload": {"properties": {"error": {"data": {"message": "boom"}}}}
+                    },
+                },
+                {
+                    "type": "session.status",
+                    "sessionID": "ses_1",
+                    "payload": {"payload": {"properties": {"status": {"type": "idle"}}}},
+                },
             ],
         )
         assert post_sync(api_client, payload).status_code == 200
         session = WorkerSession.objects.get(worker=worker, remote_id="ses_1")
-        assert "boom" in session.last_error
+        assert session.last_error == "boom" and session.execution_status == "idle"
         busy = sync_payload(
             events=[
                 {
@@ -301,7 +308,7 @@ class TestSyncApplies:
                     "payload": {"properties": {"status": {"type": "busy"}}},
                 }
             ],
-            cursor={"after": 1, "batch_id": "batch-9"},
+            cursor={"after": 2, "batch_id": "batch-9"},
         )
         assert post_sync(api_client, busy).status_code == 200
         session.refresh_from_db()
