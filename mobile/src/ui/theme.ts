@@ -38,4 +38,5 @@ export const STATUS_LABELS: Record<string, string> = {
   review: "In review",
   done: "Done",
   cancelled: "Cancelled",
+  removed: "Removed",
 };

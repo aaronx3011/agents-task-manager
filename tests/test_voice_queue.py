@@ -212,7 +212,9 @@ def queue_one(grant, project):
     return task, PlanningJob.objects.get(pk=response.json()["result"]["job"])
 
 
-def test_remove_queued_job_keeps_task_and_updates_board_audit(voice, project, worker, owner):
+def test_remove_queued_job_marks_task_removed_and_updates_board_audit(
+    voice, project, worker, owner
+):
     client, grant = voice
     task, job = queue_one(grant, project)
     response = call(grant, "remove_queued_job", {"project": project.slug, "job_id": job.pk})
@@ -226,7 +228,8 @@ def test_remove_queued_job_keeps_task_and_updates_board_audit(voice, project, wo
     assert result["affected"]["status"] == "cancelled"
     assert result["active_count"] == 0
     task.refresh_from_db()
-    assert task.status == "pending"
+    # Removed behaves like pending (unclaimed, re-queueable) but stays filterable.
+    assert task.status == "removed" and task.claimed_by is None
     assert task.events.filter(actor_user=owner, message__contains=f"job #{job.pk}").exists()
     board = client.get(f"/api/projects/{project.slug}/planning").json()
     assert board["jobs"][0]["status"] == "cancelled"
@@ -322,10 +325,14 @@ def test_retarget_refusals_are_atomic(voice, project, worker, case):
 
 
 def test_cancel_task_invalidates_job_and_legacy_stale_job_is_removable(
-    voice, project, worker, agent_clients
+    voice, project, worker, agent_clients, settings
 ):
     _, grant = voice
     task, job = queue_one(grant, project)
+    # Cancellation now requires the router to be the claiming Agent, even
+    # while a queued reservation exists. The queue cleanup contract is unchanged.
+    settings.VOICE_TASK_AGENT = worker.agent.name
+    services.claim_task(worker.agent, task.pk)
     response = call(grant, "update_task_status", {"id": task.pk, "status": "cancelled"})
     assert response.status_code == 200, response.content
     job.refresh_from_db()

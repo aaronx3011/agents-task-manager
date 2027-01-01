@@ -1181,6 +1181,65 @@
                 }
             }
         },
+        "/api/v1/chat/rooms/{id}/prompts": {
+            "get": {
+                "operationId": "chat_prompt_runs_list",
+                "description": "Base: owners write, agent keys and signed-in viewers read.",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "before",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Exclusive older audit ID."
+                    },
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "participant",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Participant ID filter."
+                    }
+                ],
+                "tags": [
+                    "chat"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/commands": {
             "get": {
                 "operationId": "commands_list",
@@ -1566,6 +1625,451 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/WorkspaceFilterError"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/documents": {
+            "get": {
+                "operationId": "documents_list",
+                "description": "List documents. Answers from the main database even if the storage is off.",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Page size, 1-500 (default 100)."
+                    },
+                    {
+                        "in": "query",
+                        "name": "offset",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Number of items to skip."
+                    },
+                    {
+                        "in": "query",
+                        "name": "project",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "Project slug."
+                    },
+                    {
+                        "in": "query",
+                        "name": "q",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "description": "Search titles, file names and descriptions."
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentPage"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "post": {
+                "operationId": "documents_create",
+                "tags": [
+                    "documents"
+                ],
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DocumentInputRequest"
+                            }
+                        },
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DocumentInputRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentDetail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/documents/{id}": {
+            "get": {
+                "operationId": "documents_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentDetail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "documents_update",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedDocumentEditRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedDocumentEditRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PatchedDocumentEditRequest"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentDetail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "documents_archive",
+                "description": "Hide a document; its files are kept. Agents add documents, people remove them.",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    }
+                }
+            }
+        },
+        "/api/v1/documents/{id}/file": {
+            "get": {
+                "operationId": "documents_file",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "version",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Version number (default: the newest)."
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/octet-stream": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/documents/{id}/text": {
+            "get": {
+                "operationId": "documents_text",
+                "description": "Read a text document in parts. Other formats answer 415: download the file.",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "limit",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Characters to return, up to 200000."
+                    },
+                    {
+                        "in": "query",
+                        "name": "offset",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "First character to return."
+                    },
+                    {
+                        "in": "query",
+                        "name": "version",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "description": "Version number (default: the newest)."
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentText"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/documents/{id}/versions": {
+            "post": {
+                "operationId": "documents_add_version",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/VersionInputRequest"
+                            }
+                        },
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/VersionInputRequest"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentDetail"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/documents/storage": {
+            "get": {
+                "operationId": "documents_storage",
+                "description": "Whether files can be opened and saved right now.",
+                "tags": [
+                    "documents"
+                ],
+                "security": [
+                    {
+                        "agentKey": []
+                    },
+                    {
+                        "deviceToken": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DocumentStorage"
                                 }
                             }
                         },
@@ -3599,7 +4103,7 @@
         "/api/v1/voice/tools/{operation}": {
             "post": {
                 "operationId": "voice_tools_create",
-                "description": "Owner-scoped PM capability tool. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access.",
+                "description": "Owner-scoped PM capability tool. Task operations: update_task edits title, description or priority (at least one); update_task_status requires reason for blocked and result_summary for done/review; add_task_note appends an audited note. VOICE_TASK_AGENT binds an existing active Agent server-side. Unclaimed/unstarted tasks can be edited directly; started/queued/running tasks require that Agent's claim. claim_task reuses readiness rules, never steals a reservation or launches work. Refusals name task and owner and are mutation-free; successful task actions return current id/title/status. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access.",
                 "parameters": [
                     {
                         "in": "path",
@@ -3609,6 +4113,7 @@
                             "enum": [
                                 "add_task_note",
                                 "approve_pipe",
+                                "claim_task",
                                 "create_pipe",
                                 "create_task",
                                 "get_project",
@@ -3623,6 +4128,7 @@
                                 "retarget_queued_job",
                                 "stop_pipe",
                                 "stop_queue",
+                                "update_task",
                                 "update_task_status"
                             ]
                         },
@@ -3694,7 +4200,8 @@
                                                     "blocked",
                                                     "review",
                                                     "done",
-                                                    "cancelled"
+                                                    "cancelled",
+                                                    "removed"
                                                 ]
                                             },
                                             "q": {
@@ -3838,6 +4345,58 @@
                                             "conversation_id",
                                             "id",
                                             "message"
+                                        ],
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "description": "update_task: Edit task title, description or priority, only as requested. Requires ownership for started work. Omit unchanged fields; supply at least one change.",
+                                        "properties": {
+                                            "conversation_id": {
+                                                "type": "string",
+                                                "pattern": "^conv_",
+                                                "maxLength": 128
+                                            },
+                                            "id": {
+                                                "type": "integer",
+                                                "description": "Existing task ID."
+                                            },
+                                            "title": {
+                                                "type": "string",
+                                                "description": "New title, max300 characters."
+                                            },
+                                            "description": {
+                                                "type": "string",
+                                                "description": "New description, max50000 characters; empty clears it."
+                                            },
+                                            "priority": {
+                                                "type": "integer",
+                                                "description": "New priority; smaller means earlier; zero is valid."
+                                            }
+                                        },
+                                        "required": [
+                                            "conversation_id",
+                                            "id"
+                                        ],
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "description": "claim_task: Claim a ready task as the server-bound Agent when the user asks to claim first. Does not launch work. Refuses foreign claims or queued/running reservations.",
+                                        "properties": {
+                                            "conversation_id": {
+                                                "type": "string",
+                                                "pattern": "^conv_",
+                                                "maxLength": 128
+                                            },
+                                            "id": {
+                                                "type": "integer",
+                                                "description": "Existing task ID."
+                                            }
+                                        },
+                                        "required": [
+                                            "conversation_id",
+                                            "id"
                                         ],
                                         "additionalProperties": false
                                     },
@@ -5442,6 +6001,284 @@
                     "detail"
                 ]
             },
+            "Document": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "project": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "project_name": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "filename": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "description": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "updated_by": {
+                        "type": "string",
+                        "maxLength": 160
+                    },
+                    "current": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/DocumentVersion"
+                            }
+                        ],
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "created_at",
+                    "current",
+                    "description",
+                    "filename",
+                    "id",
+                    "project",
+                    "project_name",
+                    "title",
+                    "updated_at",
+                    "updated_by"
+                ]
+            },
+            "DocumentDetail": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "project": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "project_name": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "filename": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "description": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "updated_by": {
+                        "type": "string",
+                        "maxLength": 160
+                    },
+                    "current": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/DocumentVersion"
+                            }
+                        ],
+                        "readOnly": true
+                    },
+                    "versions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DocumentVersion"
+                        }
+                    }
+                },
+                "required": [
+                    "created_at",
+                    "current",
+                    "description",
+                    "filename",
+                    "id",
+                    "project",
+                    "project_name",
+                    "title",
+                    "updated_at",
+                    "updated_by",
+                    "versions"
+                ]
+            },
+            "DocumentInputRequest": {
+                "type": "object",
+                "description": "The new file: an upload (multipart) or text written directly (JSON).",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "writeOnly": true
+                    },
+                    "text": {
+                        "type": "string",
+                        "writeOnly": true
+                    },
+                    "project": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[-a-zA-Z0-9_]+$"
+                    },
+                    "title": {
+                        "type": "string",
+                        "maxLength": 200
+                    },
+                    "description": {
+                        "type": "string",
+                        "maxLength": 1000
+                    },
+                    "filename": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 400
+                    }
+                },
+                "required": [
+                    "project"
+                ]
+            },
+            "DocumentPage": {
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "type": "integer"
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Document"
+                        }
+                    }
+                },
+                "required": [
+                    "count",
+                    "items"
+                ]
+            },
+            "DocumentStorage": {
+                "type": "object",
+                "properties": {
+                    "available": {
+                        "type": "boolean"
+                    },
+                    "detail": {
+                        "type": "string"
+                    },
+                    "max_bytes": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "available",
+                    "detail",
+                    "max_bytes"
+                ]
+            },
+            "DocumentText": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "filename": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "integer"
+                    },
+                    "text": {
+                        "type": "string"
+                    },
+                    "length": {
+                        "type": "integer"
+                    },
+                    "next_offset": {
+                        "type": "integer",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "filename",
+                    "id",
+                    "length",
+                    "next_offset",
+                    "text",
+                    "title",
+                    "version"
+                ]
+            },
+            "DocumentVersion": {
+                "type": "object",
+                "properties": {
+                    "number": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "content_type": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "size": {
+                        "type": "integer",
+                        "readOnly": true
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true
+                    },
+                    "created_by": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": [
+                    "content_type",
+                    "created_at",
+                    "created_by",
+                    "number",
+                    "sha256",
+                    "size"
+                ]
+            },
             "EventTypeEnum": {
                 "enum": [
                     "created",
@@ -5832,6 +6669,7 @@
                     "stop",
                     "reorder",
                     "remove",
+                    "reset",
                     "archive",
                     "pipe_create",
                     "pipe_approve",
@@ -5840,7 +6678,7 @@
                     "pipe_remove"
                 ],
                 "type": "string",
-                "description": "* `settings` - settings\n* `card` - card\n* `enqueue` - enqueue\n* `run` - run\n* `play` - play\n* `pause` - pause\n* `stop` - stop\n* `reorder` - reorder\n* `remove` - remove\n* `archive` - archive\n* `pipe_create` - pipe_create\n* `pipe_approve` - pipe_approve\n* `pipe_stop` - pipe_stop\n* `pipe_edit` - pipe_edit\n* `pipe_remove` - pipe_remove"
+                "description": "* `settings` - settings\n* `card` - card\n* `enqueue` - enqueue\n* `run` - run\n* `play` - play\n* `pause` - pause\n* `stop` - stop\n* `reorder` - reorder\n* `remove` - remove\n* `reset` - reset\n* `archive` - archive\n* `pipe_create` - pipe_create\n* `pipe_approve` - pipe_approve\n* `pipe_stop` - pipe_stop\n* `pipe_edit` - pipe_edit\n* `pipe_remove` - pipe_remove"
             },
             "OwnPasswordInputRequest": {
                 "type": "object",
@@ -5897,6 +6735,10 @@
                         "minLength": 1,
                         "maxLength": 60
                     },
+                    "promptTemplate": {
+                        "type": "string",
+                        "maxLength": 100
+                    },
                     "persona": {
                         "type": "string",
                         "maxLength": 20000
@@ -5944,6 +6786,20 @@
                     "password"
                 ]
             },
+            "PatchedDocumentEditRequest": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                    },
+                    "description": {
+                        "type": "string",
+                        "maxLength": 1000
+                    }
+                }
+            },
             "PatchedParticipantPatchInputRequest": {
                 "type": "object",
                 "properties": {
@@ -5951,6 +6807,10 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 60
+                    },
+                    "promptTemplate": {
+                        "type": "string",
+                        "maxLength": 100
                     },
                     "persona": {
                         "type": "string",
@@ -6939,6 +7799,9 @@
                     },
                     "cancelled": {
                         "type": "integer"
+                    },
+                    "removed": {
+                        "type": "integer"
                     }
                 },
                 "required": [
@@ -6947,6 +7810,7 @@
                     "done",
                     "in_progress",
                     "pending",
+                    "removed",
                     "review"
                 ]
             },
@@ -6954,7 +7818,12 @@
                 "type": "object",
                 "properties": {
                     "status": {
-                        "$ref": "#/components/schemas/TaskStatusUpdateEnum"
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/StatusUpdateStatusEnum"
+                            }
+                        ],
+                        "description": "removed (any unfinished task) and pending (reopen a removed task) are operator-only and release the claim.\n\n* `in_progress` - in_progress\n* `blocked` - blocked\n* `review` - review\n* `done` - done\n* `cancelled` - cancelled\n* `removed` - removed\n* `pending` - pending"
                     },
                     "reason": {
                         "type": "string",
@@ -6968,6 +7837,19 @@
                 "required": [
                     "status"
                 ]
+            },
+            "StatusUpdateStatusEnum": {
+                "enum": [
+                    "in_progress",
+                    "blocked",
+                    "review",
+                    "done",
+                    "cancelled",
+                    "removed",
+                    "pending"
+                ],
+                "type": "string",
+                "description": "* `in_progress` - in_progress\n* `blocked` - blocked\n* `review` - review\n* `done` - done\n* `cancelled` - cancelled\n* `removed` - removed\n* `pending` - pending"
             },
             "Task": {
                 "type": "object",
@@ -7324,21 +8206,11 @@
                     "blocked",
                     "review",
                     "done",
-                    "cancelled"
+                    "cancelled",
+                    "removed"
                 ],
                 "type": "string",
-                "description": "* `pending` - Pending\n* `in_progress` - In progress\n* `blocked` - Blocked\n* `review` - Review\n* `done` - Done\n* `cancelled` - Cancelled"
-            },
-            "TaskStatusUpdateEnum": {
-                "enum": [
-                    "in_progress",
-                    "blocked",
-                    "review",
-                    "done",
-                    "cancelled"
-                ],
-                "type": "string",
-                "description": "* `in_progress` - in_progress\n* `blocked` - blocked\n* `review` - review\n* `done` - done\n* `cancelled` - cancelled"
+                "description": "* `pending` - Pending\n* `in_progress` - In progress\n* `blocked` - Blocked\n* `review` - Review\n* `done` - Done\n* `cancelled` - Cancelled\n* `removed` - Removed"
             },
             "Token": {
                 "type": "object",
@@ -7494,6 +8366,26 @@
                     "role",
                     "username"
                 ]
+            },
+            "VersionInputRequest": {
+                "type": "object",
+                "description": "The new file: an upload (multipart) or text written directly (JSON).",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "writeOnly": true
+                    },
+                    "text": {
+                        "type": "string",
+                        "writeOnly": true
+                    },
+                    "base_version": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The version you edited. Refused with 409 if a newer one exists."
+                    }
+                }
             },
             "VoiceStatusOutput": {
                 "type": "object",

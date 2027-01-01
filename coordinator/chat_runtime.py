@@ -25,7 +25,7 @@ from rest_framework import exceptions
 from . import chat_policy, services
 from .conversation_limits import json_bytes
 from .dbretry import retry_sqlite
-from .models import ChatMessage, ChatParticipant, ChatRoom
+from .models import ChatMessage, ChatParticipant, ChatPromptRun, ChatRoom
 from .voice_runtime import provider_request, response_json
 
 
@@ -295,12 +295,13 @@ def commit_reply(room, participant, text, tool_events, model):
     return message
 
 
-def build_payload(room, participant):
+def build_payload(room, participant, snapshot=None):
     roster = list(room.participants.order_by("position", "pk"))
+    snapshot = snapshot or chat_policy.prompt_snapshot(room, participant, roster)
     payload = {
         "model": (participant.model or {}).get("modelID"),
         "messages": [
-            {"role": "system", "content": chat_policy.system_prompt(room, participant, roster)},
+            {"role": "system", "content": snapshot["text"]},
             *render_history(history_window(room), participant),
         ],
         "tools": chat_policy.tool_configs(participant),
@@ -311,6 +312,20 @@ def build_payload(room, participant):
     }
     check_context(payload)
     return payload
+
+
+@retry_sqlite
+@transaction.atomic
+def record_prompt(room, participant, snapshot):
+    # Hold the same room lock and exact lease guard as all other turn writes.
+    renew_turn(room)
+    return ChatPromptRun.objects.create(
+        room=room,
+        participant=participant,
+        turn=room.turn_seq,
+        role=participant.role,
+        snapshot=snapshot,
+    )
 
 
 def parse_completion(data):
@@ -354,10 +369,18 @@ def speak(room, participant, execute):
     rounds = 0
     while True:
         renew_turn(room)
-        payload = build_payload(room, participant)
+        participant.refresh_from_db()
+        room.refresh_from_db(fields=["topic"])
+        snapshot = chat_policy.prompt_snapshot(
+            room, participant, list(room.participants.order_by("position", "pk"))
+        )
+        payload = build_payload(room, participant, snapshot)
         if messages is not None:
-            payload["messages"] = messages
+            # Preserve tool exchange history, but replace the system message with
+            # current project settings on EVERY call, including tool continuations.
+            payload["messages"] = [payload["messages"][0], *messages[1:]]
             check_context(payload)
+        record_prompt(room, participant, snapshot)
         data = response_json(
             provider_request("Fireworks", "chat/completions", json=payload), "Fireworks"
         )

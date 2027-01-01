@@ -15,6 +15,7 @@ from . import handoff, sync
 from .dbretry import retry_sqlite
 from .errors import TaskError
 from .models import (
+    CLAIMABLE_STATUSES,
     Agent,
     PendingInteraction,
     Pipe,
@@ -105,11 +106,64 @@ def get_locked(task_id, skip_locked=False):
     raise TaskError("Task not found", 404)
 
 
-def require_owner(task, agent, human_actor=None):
+def task_update_reservation(task):
+    """Current execution evidence, read while holding plan -> task locks."""
+    job = (
+        PlanningJob.objects.filter(card__task=task, status__in=["queued", "running"])
+        .select_related("worker__agent", "attempt__owner")
+        .first()
+    )
+    attempt = (
+        task.execution_attempts.filter(
+            Q(outcome__in=["pending", "uncertain"])
+            | Q(session__execution_status__in=["busy", "retry", "running"])
+        )
+        .select_related("owner")
+        .first()
+    )
+    started = bool(
+        task.claimed_by_id
+        or task.claimed_at
+        or task.heartbeat_at
+        or task.status == Task.Status.IN_PROGRESS
+        or job
+        or attempt
+    )
+    owner = task.claimed_by
+    if owner is None and job:
+        owner = job.attempt.owner if job.attempt_id else job.worker.agent
+    if owner is None and attempt:
+        owner = attempt.owner
+    return started, owner.name if owner else "no current claiming agent"
+
+
+def refuse_task_update(task, owner):
+    raise TaskError(
+        f'Task #{task.pk} "{task.title}" is owned/started (owner: {owner}); '
+        "update refused because the caller is neither the claiming agent nor able to claim it. "
+        "Nothing was changed.",
+        403,
+    )
+
+
+def require_owner(task, agent, human_actor=None, *, allow_unstarted=False):
     if human_actor is not None and agent is None:
         return
+    if allow_unstarted:
+        started, owner = task_update_reservation(task)
+        if not started:
+            return
+        if agent is None or task.claimed_by_id != agent.pk:
+            refuse_task_update(task, owner)
     if agent is None or task.claimed_by_id != agent.pk:
         raise TaskError("Only the claiming agent may change this task", 403)
+
+
+def lock_router_task_update(task_id):
+    # Match the admin's graph -> plan -> task order and queue admission's
+    # plan -> task order. Keep reservation inspection and mutation atomic.
+    lock_admin_edits()
+    _lock_task_plans(task_id)
 
 
 def audit_message(message, human_actor=None):
@@ -183,7 +237,7 @@ def set_claim(task, agent):
     now = timezone.now()
     # The conditional write is essential on SQLite, where SELECT FOR UPDATE is a no-op.
     changed = Task.objects.filter(
-        pk=task.pk, status=Task.Status.PENDING, claimed_by__isnull=True
+        pk=task.pk, status__in=CLAIMABLE_STATUSES, claimed_by__isnull=True
     ).update(
         status=Task.Status.IN_PROGRESS,
         claimed_by=agent,
@@ -222,6 +276,23 @@ def claim_task(agent, task_id):
 
 @retry_sqlite
 @transaction.atomic
+def voice_claim_task(agent, task_id, human_actor):
+    lock_router_task_update(task_id)
+    task = get_locked(task_id)
+    started, owner = task_update_reservation(task)
+    if started:
+        if task.claimed_by_id == agent.pk:
+            return task
+        refuse_task_update(task, owner)
+    task = claim_task(agent, task_id)
+    log_human(
+        task, TaskEvent.Type.NOTE, agent, "Router claimed task; no worker launched", human_actor
+    )
+    return task
+
+
+@retry_sqlite
+@transaction.atomic
 def heartbeat(agent, task_id, human_actor=None):
     task = get_locked(task_id)
     require_owner(task, agent, human_actor)
@@ -235,12 +306,21 @@ def heartbeat(agent, task_id, human_actor=None):
 
 @retry_sqlite
 @transaction.atomic
-def update_status(agent, task_id, status, reason="", result_summary="", human_actor=None):
+def update_status(
+    agent, task_id, status, reason="", result_summary="", human_actor=None, *, allow_unstarted=False
+):
+    if allow_unstarted:
+        lock_router_task_update(task_id)
     # Match dispatch's plan -> task lock order so cancellation cannot race a start.
-    if status == Task.Status.CANCELLED:
+    if status in {Task.Status.CANCELLED, Task.Status.REMOVED}:
         _lock_task_plans(task_id)
+    if status in {Task.Status.REMOVED, Task.Status.PENDING}:
+        # Operator-only queue control: removing and reopening are human decisions.
+        if human_actor is None or agent is not None:
+            raise TaskError("Only a human operator may remove or reopen a task", 403)
+        return _operator_set_unclaimed(task_id, status, reason, human_actor)
     task = get_locked(task_id)
-    require_owner(task, agent, human_actor)
+    require_owner(task, agent, human_actor, allow_unstarted=allow_unstarted)
     if human_actor is None and task.status not in {
         Task.Status.IN_PROGRESS,
         Task.Status.BLOCKED,
@@ -280,6 +360,52 @@ def update_status(agent, task_id, status, reason="", result_summary="", human_ac
     return task
 
 
+def _operator_set_unclaimed(task_id, status, reason, human_actor):
+    """Remove (any unfinished status -> removed) or reopen (removed -> pending).
+
+    Caller holds the plan locks. Removing also drops every live queue job of the
+    task, so nothing keeps holding its project queue.
+    """
+    task = get_locked(task_id)
+    if task.status in TERMINAL_STATUSES:
+        raise TaskError(f"Task is {task.status}; it cannot be {status}", 409)
+    if status == Task.Status.PENDING and task.status != Task.Status.REMOVED:
+        raise TaskError("Only removed tasks can be reopened to pending", 409)
+    if status == Task.Status.REMOVED:
+        for job in PlanningJob.objects.filter(card__task=task).filter(_LIVE_OR_BLOCKING_JOBS):
+            plan = ProjectPlan.objects.get(pk=job.plan_id)
+            _drop_planning_job(
+                plan,
+                job,
+                human_actor,
+                f"Task #{task.pk} removed by {human_actor}",
+                touch_task=False,
+            )
+            plan.revision += 1
+            plan.save(update_fields=["playing", "pause_reason", "revision"])
+        transaction.on_commit(
+            lambda: dispatch_notification("planning.changed", subject="planning"), robust=True
+        )
+    _set_unclaimed_status(task, status, reason or f"set to {status}", human_actor)
+    return task
+
+
+def _set_unclaimed_status(task, status, message, human_actor):
+    previous = task.status
+    task.status = status
+    task.claimed_by = task.claimed_at = task.heartbeat_at = None
+    task.blocked_reason = ""
+    task.save()
+    sync_planning_card(task)
+    log_human(
+        task,
+        TaskEvent.Type.STATUS_CHANGED,
+        None,
+        f"{previous} -> {status}: {message}",
+        human_actor,
+    )
+
+
 def clear_claim(task, agent, reason, actor_user=None):
     task.status = Task.Status.PENDING
     task.claimed_by = task.claimed_at = task.heartbeat_at = None
@@ -302,10 +428,12 @@ def release_task(agent, task_id, reason="", human_actor=None):
 
 @retry_sqlite
 @transaction.atomic
-def add_note(agent, task_id, message, human_actor=None):
+def add_note(agent, task_id, message, human_actor=None, *, allow_unstarted=False):
+    if allow_unstarted:
+        lock_router_task_update(task_id)
     task = get_locked(task_id)
-    if task.claimed_by_id is not None:
-        require_owner(task, agent, human_actor)
+    if task.claimed_by_id is not None or allow_unstarted:
+        require_owner(task, agent, human_actor, allow_unstarted=allow_unstarted)
     task.save(update_fields=["updated_at"])
     log_human(task, TaskEvent.Type.NOTE, agent, message, human_actor)
     return task
@@ -350,11 +478,13 @@ def validate_dependencies(task_id, dependencies):
 
 @retry_sqlite
 @transaction.atomic
-def edit_task(agent, task_id, changes, human_actor=None):
+def edit_task(agent, task_id, changes, human_actor=None, *, allow_unstarted=False):
     # Acquire the graph lock before any task row, consistently with the admin.
     lock_admin_edits()
+    if allow_unstarted:
+        _lock_task_plans(task_id)
     task = get_locked(task_id)
-    require_owner(task, agent, human_actor)
+    require_owner(task, agent, human_actor, allow_unstarted=allow_unstarted)
     editable = {"title", "description", "project", "priority", "depends_on", "handoff_mode"}
     if set(changes) - editable:
         raise TaskError("Use lifecycle actions for protected task fields", 400)
@@ -742,6 +872,8 @@ def planning_column_for(columns, task):
     """
     if task.status == Task.Status.PENDING:
         candidates = ["Ready", "Backlog"] if task.is_ready else ["Backlog", "Ready"]
+    elif task.status == Task.Status.REMOVED:
+        candidates = ["Backlog", "Ready"]
     elif task.status in {Task.Status.DONE, Task.Status.CANCELLED}:
         candidates = ["Completed"]
     else:
@@ -939,6 +1071,7 @@ def planning_read(project):
         "revision": plan.revision if plan else 0,
         "playing": plan.playing if plan else False,
         "pause_reason": plan.pause_reason if plan else "",
+        "waiting_reason": planning_waiting_reason(plan),
         "cards": cards,
         "jobs": sorted(jobs, key=lambda row: (row["position"], row["id"])),
         "pipes": pipes,
@@ -975,6 +1108,156 @@ def pipe_read(project, pipe_id):
     if pipe is None:
         raise TaskError("Pipe not found on this project", 404)
     return {"project": project.slug, "pipe": _pipe_read(pipe)}
+
+
+# --- Operator queue control ---------------------------------------------------
+# The operator can always take any job out of a queue, whatever its state or its
+# worker's connectivity, and reset a whole queue. Removal is a soft delete: the
+# job becomes "cancelled" with an audit detail, its unfinished task becomes
+# "removed" (unclaimed, re-queueable), never-delivered commands are cancelled so
+# an offline worker cannot start them later, and a known session is interrupted
+# when its worker is reachable. History rows are kept.
+
+_LIVE_OR_BLOCKING_JOBS = Q(status__in=["queued", "running"]) | Q(status="failed")
+
+
+def _job_blocks_queue(job):
+    """Same predicate _advance_planning uses: a failed job holds the queue."""
+    if job.status != "failed" or not job.attempt_id:
+        return job.status in {"queued", "running"}
+    attempt = job.attempt
+    return attempt.task.status not in TERMINAL_STATUSES | {Task.Status.REMOVED} or (
+        WorkerCommand.objects.filter(
+            pk__in=[attempt.create_command_id, attempt.prompt_command_id, job.stop_command_id],
+            status__in=["queued", "dispatched"],
+        ).exists()
+    )
+
+
+def _cancel_undelivered_commands(command_ids, reason):
+    """Queued (never dispatched) commands can be cancelled safely; dispatched ones
+    may already have executed, so they are left for normal reconciliation."""
+    ids = [pk for pk in command_ids if pk]
+    if not ids:
+        return 0
+    return WorkerCommand.objects.filter(pk__in=ids, status="queued").update(
+        status="error",
+        error=f"Cancelled before delivery: {reason}"[:2000],
+        completed_at=timezone.now(),
+    )
+
+
+def _drop_planning_job(plan, job, actor, reason, *, touch_task=True):
+    """Caller holds the plan lock. Take one job out of the queue unconditionally."""
+    job = (
+        PlanningJob.objects.select_related("attempt__task", "worker__agent", "card__task")
+        .filter(pk=job.pk)
+        .first()
+    )
+    if job is None or job.status in {"completed", "cancelled"}:
+        return None
+    attempt = job.attempt
+    notes = []
+    if attempt is not None:
+        cancelled = _cancel_undelivered_commands(
+            [attempt.create_command_id, attempt.prompt_command_id, job.stop_command_id], reason
+        )
+        if cancelled:
+            notes.append(f"{cancelled} undelivered command(s) cancelled")
+        if attempt.remote_session_id and job.status == "running" and not job.stop_command_id:
+            try:
+                with transaction.atomic():
+                    enqueue_worker_command(
+                        job.worker.agent,
+                        actor,
+                        job.worker,
+                        "interrupt",
+                        {},
+                        remote_session_id=attempt.remote_session_id,
+                        client_request_id=f"planning-remove-{job.pk}",
+                    )
+                notes.append("session interrupt queued")
+            except TaskError as exc:
+                notes.append(f"session not interrupted ({exc.message})")
+        if attempt.outcome == TaskExecutionAttempt.Outcome.PENDING:
+            # Free the one-pending-attempt slot so the task can be launched again.
+            attempt.outcome = TaskExecutionAttempt.Outcome.ERROR
+            attempt.outcome_detail = reason[:2000]
+            attempt.resolved_at = timezone.now()
+            attempt.save(update_fields=["outcome", "outcome_detail", "resolved_at"])
+    previous = job.status
+    job.status = "cancelled"
+    job.detail = (
+        f"Removed ({previous}) by {actor}: {reason}" + (f" — {'; '.join(notes)}" if notes else "")
+    )[:4000]
+    job.completed_at = timezone.now()
+    job.save(update_fields=["status", "detail", "completed_at"])
+    if job.pipe_stage_id:
+        pipe = job.pipe_stage.pipe
+        if pipe.status not in {Pipe.Status.COMPLETED, Pipe.Status.CANCELLED, Pipe.Status.FAILED}:
+            playing, pause_reason = plan.playing, plan.pause_reason
+            _mark_pipe_stopped(plan, pipe, f"Pipe '{pipe.title}' stopped: {reason}", actor)
+            # Removing one pipe job must not pause unrelated queued work.
+            plan.playing, plan.pause_reason = playing, pause_reason
+    task = attempt.task if attempt is not None else job.card.task
+    if task is not None:
+        task = get_locked(task.pk)
+        if touch_task and task.status not in TERMINAL_STATUSES | {Task.Status.REMOVED}:
+            _set_unclaimed_status(task, Task.Status.REMOVED, f"queue job #{job.pk} removed", actor)
+        else:
+            log_human(task, TaskEvent.Type.NOTE, None, f"Queue job #{job.pk}: {job.detail}", actor)
+    return job
+
+
+def _reset_queue(plan, actor):
+    dropped = 0
+    for job in plan.jobs.filter(_LIVE_OR_BLOCKING_JOBS).select_related("attempt__task"):
+        if _job_blocks_queue(job) and _drop_planning_job(plan, job, actor, "queue reset"):
+            dropped += 1
+    plan.playing = False
+    plan.pause_reason = f"Queue reset by {actor}: {dropped} job(s) removed"
+    return dropped
+
+
+def planning_waiting_reason(plan):
+    """Why a playing queue is not advancing right now, or "" (shown in the UI)."""
+    if not plan or not plan.playing:
+        return ""
+    job = (
+        plan.jobs.filter(status__in=["running", "queued"])
+        .select_related("worker__agent")
+        .order_by(models_case_running_first(), "position", "pk")
+        .first()
+    )
+    if job is None or worker_ready(job.worker):
+        return ""
+    worker = job.worker
+    if not worker.is_enabled:
+        why = "is disabled"
+    elif not worker.is_online():
+        seen = (
+            f"last seen {int((timezone.now() - worker.last_sync_at).total_seconds())}s ago"
+            if worker.last_sync_at
+            else "never synced"
+        )
+        why = f"is offline ({seen})"
+    elif not worker.connected:
+        why = f"cannot reach its local runtime ({worker.last_error or 'no detail'})"
+    else:
+        why = "has no live event stream"
+    verb = "is running on" if job.status == "running" else "is waiting for"
+    return (
+        f"Job #{job.pk} {verb} worker {worker.name}, which {why}. "
+        "Remove the job or reset the queue to unblock it."
+    )[:2000]
+
+
+def models_case_running_first():
+    from django.db.models import Case, IntegerField, Value, When
+
+    return Case(
+        When(status="running", then=Value(0)), default=Value(1), output_field=IntegerField()
+    )
 
 
 @retry_sqlite
@@ -1129,29 +1412,26 @@ def mutate_planning(project, actor, data):
         for offset, pk in enumerate(ids):
             plan.jobs.filter(pk=pk).update(position=base + offset)
     elif operation == "remove":
-        job = plan.jobs.filter(pk=data.get("job_id")).select_related("card__task").first()
+        # Any queued, running or failed job, on any worker, online or not.
+        job = plan.jobs.filter(pk=data.get("job_id")).first()
         if not job:
             raise TaskError("Queue job not found", 404)
-        if job.status != "queued":
-            raise TaskError("Only queued jobs can be removed", 409)
-        if job.pipe_stage_id:
-            raise TaskError("This job is a pipe stage; stop the pipe instead of removing it", 409)
-        job.status = "cancelled"
-        job.detail = f"Removed from queue by {actor}; task status unchanged"
-        job.completed_at = timezone.now()
-        job.save(update_fields=["status", "detail", "completed_at"])
-        if job.card.task_id:
-            log_human(
-                job.card.task,
-                TaskEvent.Type.NOTE,
-                None,
-                f"Queue job #{job.pk}: {job.detail}",
-                actor,
-            )
+        if job.status in {"completed", "cancelled"}:
+            raise TaskError(f"Job #{job.pk} is already {job.status}", 409)
+        _drop_planning_job(plan, job, actor, "removed from the queue")
+    elif operation == "reset":
+        _reset_queue(plan, actor)
     elif operation == "archive":
         card = plan.cards.filter(pk=data.get("card_id")).first()
-        if not card or card.jobs.filter(status__in=["queued", "running"]).exists():
-            raise TaskError("Remove queued work before archiving a card", 409)
+        if not card:
+            raise TaskError("Card not found", 404)
+        for job in card.jobs.filter(_LIVE_OR_BLOCKING_JOBS).select_related("attempt__task"):
+            if _job_blocks_queue(job):
+                _drop_planning_job(plan, job, actor, "card archived")
+        if card.task_id:
+            task = get_locked(card.task_id)
+            if task.status not in TERMINAL_STATUSES | {Task.Status.REMOVED}:
+                _set_unclaimed_status(task, Task.Status.REMOVED, "planning card archived", actor)
         card.archived = True
         card.save(update_fields=["archived"])
     elif operation == "play":
@@ -1175,13 +1455,27 @@ def mutate_planning(project, actor, data):
                 .select_related("attempt", "worker", "pipe_stage__pipe")
                 .first()
             )
-            if job:
-                if not job.attempt.remote_session_id:
+            if job and not job.attempt.remote_session_id:
+                # No session yet (often: the worker is offline). Never-delivered
+                # commands are cancelled; an in-flight create can't be stopped
+                # safely, but Remove always can.
+                attempt = job.attempt
+                if WorkerCommand.objects.filter(
+                    pk=attempt.create_command_id, status="dispatched"
+                ).exists():
                     raise TaskError(
-                        "Session creation is still in flight. "
-                        "Pause, then stop once the session is known.",
+                        "Session creation is in flight on the worker. "
+                        "Use Remove to drop this job now.",
                         409,
                     )
+                _cancel_undelivered_commands(
+                    [attempt.create_command_id, attempt.prompt_command_id], f"stopped by {actor}"
+                )
+                job.status = "failed"
+                job.detail = "Stopped before its session started; use Remove to release the task."
+                job.save(update_fields=["status", "detail"])
+                job = None
+            if job:
                 stop_command, _ = enqueue_worker_command(
                     job.worker.agent,
                     actor,
@@ -1325,7 +1619,7 @@ def _require_no_blocking_failure(plan):
     """Same rule _advance_planning uses to re-pause; refuse instead of a fake start."""
     for failed in plan.jobs.filter(status="failed").select_related("attempt__task"):
         if failed.attempt_id and (
-            failed.attempt.task.status not in TERMINAL_STATUSES
+            failed.attempt.task.status not in TERMINAL_STATUSES | {Task.Status.REMOVED}
             or WorkerCommand.objects.filter(
                 pk__in=[
                     failed.attempt.create_command_id,
@@ -1428,6 +1722,7 @@ def queue_summary(plan):
         "state": state,
         "playing": plan.playing,
         "pause_reason": plan.pause_reason,
+        "waiting_reason": planning_waiting_reason(plan),
         "default_worker": plan.default_worker.name if plan.default_worker_id else "",
         "directory": plan.directory,
         "jobs": [_job_brief(job) for job in active[:20]],
@@ -1568,7 +1863,7 @@ def voice_launch_task(task, actor, worker="", model="", start=True):
     """Queue a task's planning card and optionally Play its project queue."""
     if task.status in TERMINAL_STATUSES:
         raise TaskError(f"Task #{task.pk} is {task.status}; create a new task instead", 409)
-    if task.status != Task.Status.PENDING or task.claimed_by_id:
+    if task.status not in CLAIMABLE_STATUSES or task.claimed_by_id:
         raise TaskError(f"Task #{task.pk} is already {task.status} and owned; not relaunched", 409)
     if not task.is_ready:
         raise TaskError(f"Task #{task.pk} has unfinished dependencies, so it cannot start", 409)
@@ -1724,6 +2019,8 @@ def voice_edit_queue(project, actor, operation, job_id=None, worker="", model=""
         )
         if not job:
             raise TaskError(f"Unknown queue job #{job_id} in project {project.slug}", 404)
+        # Voice stays conservative (a misheard command must not kill running work);
+        # the board's Remove/Reset handle running and failed jobs.
         if job.status != "queued":
             raise TaskError(
                 f"Job #{job.pk} is {job.status}; {operation} is only allowed for queued jobs", 409
@@ -1796,8 +2093,8 @@ def voice_edit_queue(project, actor, operation, job_id=None, worker="", model=""
         "interrupt": {"id": interrupt.pk, "status": interrupt.status} if interrupt else None,
         "state": {
             "remove": (
-                "Removed from the execution queue; task status unchanged. "
-                "Not executed or completed."
+                "Removed from the execution queue; its unfinished task is now 'removed' "
+                "(unclaimed, re-queueable). Not executed or completed."
             ),
             "retarget": "Retargeted and still queued; not started or completed.",
             "pause": "Queue paused; current work may continue, no next job will launch.",
@@ -2751,6 +3048,10 @@ def _advance_planning(plan, worker):
             job.completed_at = timezone.now()
             if job.pipe_stage_id:
                 _advance_pipe(plan, job, task)
+        elif task.status in {Task.Status.REMOVED, Task.Status.CANCELLED}:
+            # The operator removed/cancelled the task: drop its job, keep the queue moving.
+            _drop_planning_job(plan, job, job.actor, f"task was {task.status}", touch_task=False)
+            job.refresh_from_db()
         elif task.status != Task.Status.IN_PROGRESS or task.claimed_by_id != attempt.owner_id:
             reason = task.blocked_reason or f"Task is {task.status}; resolve it before resuming"
             if not _handle_pipe_failure(plan, job, reason):
@@ -2805,7 +3106,8 @@ def _advance_planning(plan, worker):
         return
     for failed in plan.jobs.filter(status="failed").select_related("attempt__task"):
         if failed.attempt_id and (
-            failed.attempt.task.status not in {Task.Status.DONE, Task.Status.CANCELLED}
+            failed.attempt.task.status
+            not in {Task.Status.DONE, Task.Status.CANCELLED, Task.Status.REMOVED}
             or WorkerCommand.objects.filter(
                 pk__in=[
                     failed.attempt.create_command_id,

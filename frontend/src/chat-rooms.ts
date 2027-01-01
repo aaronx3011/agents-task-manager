@@ -8,12 +8,47 @@ export interface Participant {
   position: number;
   role: string;
   persona: string;
+  promptTemplate?: string;
+  effectivePrompt?: PromptSnapshot;
   kind: "provider" | "worker";
   model: { providerID: string; modelID: string } | null;
   worker: string | null;
   agent: string;
   canAct: boolean;
   isMuted: boolean;
+}
+
+export interface PromptSnapshot {
+  role?: string;
+  template?: string;
+  policyVersion?: string;
+  projectRevision?: number;
+  sha256?: string;
+  text?: string;
+  error?: string;
+}
+
+export interface PromptRun {
+  id: number;
+  turn: number;
+  role: string;
+  createdAt: string;
+  prompt: PromptSnapshot;
+}
+
+export async function readPromptRuns(
+  id: number,
+  participant: number,
+  before?: number,
+) {
+  return (await unwrap(
+    api.GET("/api/v1/chat/rooms/{id}/prompts", {
+      params: {
+        path: { id },
+        query: { participant, ...(before ? { before } : {}) },
+      },
+    }),
+  )) as unknown as { items: PromptRun[]; olderCursor: number | null };
 }
 
 export interface Room {
@@ -32,6 +67,7 @@ export interface Room {
   createdAt: string;
   updatedAt: string;
   participants?: Participant[];
+  promptTemplates?: string[];
 }
 
 export interface Message {
@@ -113,6 +149,7 @@ export async function closeRoom(id: number) {
 
 export interface ParticipantDraft {
   role: string;
+  promptTemplate?: string;
   persona?: string;
   kind?: "provider" | "worker";
   model?: { providerID: string; modelID: string };

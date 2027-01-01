@@ -80,6 +80,7 @@ def test_schema_documents_dashboard_endpoints(api_client):
         "review",
         "done",
         "cancelled",
+        "removed",
     }
 
 

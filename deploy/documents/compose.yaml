@@ -1,0 +1,72 @@
+name: atm-documents
+
+# The bucket that stores project document files. It runs on the storage host, away
+# from the task manager, which keeps working (without files) when this host is off.
+# Released by .github/workflows/deploy-documents.yml through scripts/deploy_documents.sh.
+#
+# Only the S3 port leaves the container. The master, volume and filer ports have no
+# login, so they must never be published. `vpn` offers the S3 port on the VPN address:
+# Docker never retries a published address that is missing at boot, while this process
+# simply restarts until the VPN is up.
+
+services:
+  storage:
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    container_name: atm-documents
+    command:
+      - server
+      - -dir=/data
+      - -ip=127.0.0.1
+      - -ip.bind=127.0.0.1
+      - -master.volumeSizeLimitMB=1024
+      - -volume.max=0
+      - -volume.minFreeSpace=5
+      - -s3
+      - -s3.port=8333
+      - -s3.ip.bind=0.0.0.0
+      - -s3.config=/run/secrets/s3.json
+      - -s3.port.iceberg=0
+    volumes:
+      - data:/data
+    secrets:
+      - source: identities
+        target: s3.json
+    ports:
+      - "127.0.0.1:${DOCUMENTS_PORT:-9200}:8333"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8333/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
+    restart: unless-stopped
+    mem_limit: 1g
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  vpn:
+    image: alpine/socat:1.8.1.1@sha256:7f9a06753033f2b7de18edc2353f2c15153413d95a039163c6db270fc7a6c3b0
+    container_name: atm-documents-vpn
+    network_mode: host
+    command:
+      - TCP-LISTEN:${DOCUMENTS_PORT:-9200},bind=${DOCUMENTS_BIND:?Set the VPN address of this host},reuseaddr,fork,max-children=64
+      - TCP:127.0.0.1:${DOCUMENTS_PORT:-9200}
+    restart: unless-stopped
+    init: true
+    mem_limit: 64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+secrets:
+  identities:
+    environment: DOCUMENTS_IDENTITIES
+
+volumes:
+  data:

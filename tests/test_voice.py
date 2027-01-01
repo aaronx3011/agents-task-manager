@@ -8,7 +8,7 @@ from django.test import Client
 from django.utils import timezone
 
 from accounts.models import UserProfile
-from coordinator.models import Task, VoiceConversation, VoiceToolResult
+from coordinator.models import Agent, Task, VoiceConversation, VoiceToolResult
 from coordinator.voice_policy import tool_configs
 from coordinator.voice_runtime import provider_request
 
@@ -24,6 +24,8 @@ def owner():
 
 @pytest.fixture
 def voice(owner, settings):
+    settings.VOICE_TASK_AGENT = "pm-router"
+    Agent.objects.get_or_create(name=settings.VOICE_TASK_AGENT)
     settings.ELEVENLABS_API_KEY = "elevenlabs-server-secret"
     settings.ELEVENLABS_VOICE_ID = "voice-fixture-123"
     settings.ELEVENLABS_STT_MODEL = "scribe_v3"
@@ -142,7 +144,7 @@ def test_tool_scope_binding_and_identity_not_model_controlled(voice, project):
         ).status_code
         == 400
     )
-    assert call(grant, "claim_task", {"id": 1}).status_code == 404
+    assert call(grant, "claim_task", {"id": 1, "agent": "other"}).status_code == 400
     assert Task.objects.count() == 0
     assert client.delete(f"/api/v1/voice/sessions/{grant['id']}").status_code == 204
     assert call(grant, "list_projects").status_code == 401
@@ -175,7 +177,7 @@ def test_provider_rejection_never_leaks_secret(settings, monkeypatch):
 
 def test_tool_definitions_keep_auth_outside_model():
     configs = tool_configs()
-    assert len(configs) == 17
+    assert len(configs) == 19
     for config in configs:
         assert config["type"] == "function"
         properties = config["function"]["parameters"]["properties"]

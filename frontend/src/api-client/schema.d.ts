@@ -285,6 +285,23 @@ export interface paths {
     patch: operations["chat_participant_update"];
     trace?: never;
   };
+  "/api/v1/chat/rooms/{id}/prompts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Base: owners write, agent keys and signed-in viewers read. */
+    get: operations["chat_prompt_runs_list"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/commands": {
     parameters: {
       query?: never;
@@ -363,6 +380,106 @@ export interface paths {
     };
     /** Workspace totals, agent assignments and events for a task filter */
     get: operations["dashboard_workspace"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description List documents. Answers from the main database even if the storage is off. */
+    get: operations["documents_list"];
+    put?: never;
+    post: operations["documents_create"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["documents_retrieve"];
+    put?: never;
+    post?: never;
+    /** @description Hide a document; its files are kept. Agents add documents, people remove them. */
+    delete: operations["documents_archive"];
+    options?: never;
+    head?: never;
+    patch: operations["documents_update"];
+    trace?: never;
+  };
+  "/api/v1/documents/{id}/file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["documents_file"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/{id}/text": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Read a text document in parts. Other formats answer 415: download the file. */
+    get: operations["documents_text"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/{id}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations["documents_add_version"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/documents/storage": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** @description Whether files can be opened and saved right now. */
+    get: operations["documents_storage"];
     put?: never;
     post?: never;
     delete?: never;
@@ -935,7 +1052,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Owner-scoped PM capability tool. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access. */
+    /** @description Owner-scoped PM capability tool. Task operations: update_task edits title, description or priority (at least one); update_task_status requires reason for blocked and result_summary for done/review; add_task_note appends an audited note. VOICE_TASK_AGENT binds an existing active Agent server-side. Unclaimed/unstarted tasks can be edited directly; started/queued/running tasks require that Agent's claim. claim_task reuses readiness rules, never steals a reservation or launches work. Refusals name task and owner and are mutation-free; successful task actions return current id/title/status. Queue operations: get_queue/play_queue/pause_queue/stop_queue require project; remove_queued_job requires project and job_id; retarget_queued_job also requires at least one of worker, agent, model (provider/model). Only queued jobs can be removed/retargeted. Responses contain result.action, affected job/task/worker/agent/model/directory and truthful state. Stop accepts a durable interrupt, not confirmed completion. Cancellation invalidates queued execution. Every call rechecks capability and owner access. */
     post: operations["voice_tools_create"];
     delete?: never;
     options?: never;
@@ -1325,6 +1442,72 @@ export interface components {
     Detail: {
       detail: string;
     };
+    Document: {
+      readonly id: number;
+      readonly project: string;
+      project_name: string;
+      title: string;
+      filename: string;
+      description: string;
+      /** Format: date-time */
+      readonly created_at: string;
+      /** Format: date-time */
+      readonly updated_at: string;
+      updated_by: string;
+      readonly current: components["schemas"]["DocumentVersion"];
+    };
+    DocumentDetail: {
+      readonly id: number;
+      readonly project: string;
+      project_name: string;
+      title: string;
+      filename: string;
+      description: string;
+      /** Format: date-time */
+      readonly created_at: string;
+      /** Format: date-time */
+      readonly updated_at: string;
+      updated_by: string;
+      readonly current: components["schemas"]["DocumentVersion"];
+      versions: components["schemas"]["DocumentVersion"][];
+    };
+    /** @description The new file: an upload (multipart) or text written directly (JSON). */
+    DocumentInputRequest: {
+      /** Format: binary */
+      file?: string;
+      text?: string;
+      project: string;
+      title?: string;
+      description?: string;
+      filename?: string;
+    };
+    DocumentPage: {
+      count: number;
+      items: components["schemas"]["Document"][];
+    };
+    DocumentStorage: {
+      available: boolean;
+      detail: string;
+      max_bytes: number;
+    };
+    DocumentText: {
+      id: number;
+      title: string;
+      filename: string;
+      version: number;
+      text: string;
+      length: number;
+      next_offset: number | null;
+    };
+    DocumentVersion: {
+      readonly number: number;
+      readonly content_type: string;
+      readonly size: number;
+      readonly sha256: string;
+      /** Format: date-time */
+      readonly created_at: string;
+      readonly created_by: string;
+    };
     /**
      * @description * `created` - Created
      *     * `claimed` - Claimed
@@ -1459,6 +1642,7 @@ export interface components {
      *     * `stop` - stop
      *     * `reorder` - reorder
      *     * `remove` - remove
+     *     * `reset` - reset
      *     * `archive` - archive
      *     * `pipe_create` - pipe_create
      *     * `pipe_approve` - pipe_approve
@@ -1477,6 +1661,7 @@ export interface components {
       | "stop"
       | "reorder"
       | "remove"
+      | "reset"
       | "archive"
       | "pipe_create"
       | "pipe_approve"
@@ -1499,6 +1684,7 @@ export interface components {
     ParticipantInputKindEnum: "provider" | "worker";
     ParticipantInputRequest: {
       role: string;
+      promptTemplate?: string;
       persona?: string;
       kind?: components["schemas"]["ParticipantInputKindEnum"];
       model?: components["schemas"]["ChatModelChoiceRequest"];
@@ -1511,8 +1697,13 @@ export interface components {
     PasswordInputRequest: {
       password: string;
     };
+    PatchedDocumentEditRequest: {
+      title?: string;
+      description?: string;
+    };
     PatchedParticipantPatchInputRequest: {
       role?: string;
+      promptTemplate?: string;
       persona?: string;
       model?: components["schemas"]["ChatModelChoiceRequest"];
       agent?: string;
@@ -1804,12 +1995,42 @@ export interface components {
       review: number;
       done: number;
       cancelled: number;
+      removed: number;
     };
     StatusUpdateRequest: {
-      status: components["schemas"]["TaskStatusUpdateEnum"];
+      /**
+       * @description removed (any unfinished task) and pending (reopen a removed task) are operator-only and release the claim.
+       *
+       *     * `in_progress` - in_progress
+       *     * `blocked` - blocked
+       *     * `review` - review
+       *     * `done` - done
+       *     * `cancelled` - cancelled
+       *     * `removed` - removed
+       *     * `pending` - pending
+       */
+      status: components["schemas"]["StatusUpdateStatusEnum"];
       reason?: string;
       result_summary?: string;
     };
+    /**
+     * @description * `in_progress` - in_progress
+     *     * `blocked` - blocked
+     *     * `review` - review
+     *     * `done` - done
+     *     * `cancelled` - cancelled
+     *     * `removed` - removed
+     *     * `pending` - pending
+     * @enum {string}
+     */
+    StatusUpdateStatusEnum:
+      | "in_progress"
+      | "blocked"
+      | "review"
+      | "done"
+      | "cancelled"
+      | "removed"
+      | "pending";
     Task: {
       readonly id: number;
       title: string;
@@ -1893,20 +2114,17 @@ export interface components {
      *     * `review` - Review
      *     * `done` - Done
      *     * `cancelled` - Cancelled
+     *     * `removed` - Removed
      * @enum {string}
      */
     TaskStatusEnum:
-      "pending" | "in_progress" | "blocked" | "review" | "done" | "cancelled";
-    /**
-     * @description * `in_progress` - in_progress
-     *     * `blocked` - blocked
-     *     * `review` - review
-     *     * `done` - done
-     *     * `cancelled` - cancelled
-     * @enum {string}
-     */
-    TaskStatusUpdateEnum:
-      "in_progress" | "blocked" | "review" | "done" | "cancelled";
+      | "pending"
+      | "in_progress"
+      | "blocked"
+      | "review"
+      | "done"
+      | "cancelled"
+      | "removed";
     Token: {
       id: number;
       name: string;
@@ -1952,6 +2170,14 @@ export interface components {
       last_login: string | null;
       /** Format: date-time */
       date_joined: string;
+    };
+    /** @description The new file: an upload (multipart) or text written directly (JSON). */
+    VersionInputRequest: {
+      /** Format: binary */
+      file?: string;
+      text?: string;
+      /** @description The version you edited. Refused with 409 if a newer one exists. */
+      base_version?: number;
     };
     VoiceStatusOutput: {
       provider: string;
@@ -2636,6 +2862,34 @@ export interface operations {
       };
     };
   };
+  chat_prompt_runs_list: {
+    parameters: {
+      query?: {
+        /** @description Exclusive older audit ID. */
+        before?: number;
+        /** @description Participant ID filter. */
+        participant?: number;
+      };
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+  };
   commands_list: {
     parameters: {
       query?: {
@@ -2821,6 +3075,223 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["WorkspaceFilterError"];
+        };
+      };
+    };
+  };
+  documents_list: {
+    parameters: {
+      query?: {
+        /** @description Page size, 1-500 (default 100). */
+        limit?: number;
+        /** @description Number of items to skip. */
+        offset?: number;
+        /** @description Project slug. */
+        project?: string;
+        /** @description Search titles, file names and descriptions. */
+        q?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentPage"];
+        };
+      };
+    };
+  };
+  documents_create: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["DocumentInputRequest"];
+        "application/json": components["schemas"]["DocumentInputRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_retrieve: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_archive: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No response body */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  documents_update: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["PatchedDocumentEditRequest"];
+        "application/x-www-form-urlencoded": components["schemas"]["PatchedDocumentEditRequest"];
+        "multipart/form-data": components["schemas"]["PatchedDocumentEditRequest"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_file: {
+    parameters: {
+      query?: {
+        /** @description Version number (default: the newest). */
+        version?: number;
+      };
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/octet-stream": string;
+        };
+      };
+    };
+  };
+  documents_text: {
+    parameters: {
+      query?: {
+        /** @description Characters to return, up to 200000. */
+        limit?: number;
+        /** @description First character to return. */
+        offset?: number;
+        /** @description Version number (default: the newest). */
+        version?: number;
+      };
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentText"];
+        };
+      };
+    };
+  };
+  documents_add_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "multipart/form-data": components["schemas"]["VersionInputRequest"];
+        "application/json": components["schemas"]["VersionInputRequest"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentDetail"];
+        };
+      };
+    };
+  };
+  documents_storage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DocumentStorage"];
         };
       };
     };
@@ -3873,6 +4344,7 @@ export interface operations {
         operation:
           | "add_task_note"
           | "approve_pipe"
+          | "claim_task"
           | "create_pipe"
           | "create_task"
           | "get_project"
@@ -3887,6 +4359,7 @@ export interface operations {
           | "retarget_queued_job"
           | "stop_pipe"
           | "stop_queue"
+          | "update_task"
           | "update_task_status";
       };
       cookie?: never;
@@ -3916,7 +4389,8 @@ export interface operations {
                 | "blocked"
                 | "review"
                 | "done"
-                | "cancelled";
+                | "cancelled"
+                | "removed";
               /** @description Search task titles/descriptions or numeric task ID. */
               q?: string;
               /** @description Page size between1 and20; default10. */
@@ -3963,6 +4437,22 @@ export interface operations {
               id: number;
               /** @description Note to add. */
               message: string;
+            }
+          | {
+              conversation_id: string;
+              /** @description Existing task ID. */
+              id: number;
+              /** @description New title, max300 characters. */
+              title?: string;
+              /** @description New description, max50000 characters; empty clears it. */
+              description?: string;
+              /** @description New priority; smaller means earlier; zero is valid. */
+              priority?: number;
+            }
+          | {
+              conversation_id: string;
+              /** @description Existing task ID. */
+              id: number;
             }
           | {
               conversation_id: string;

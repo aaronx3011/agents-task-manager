@@ -181,6 +181,7 @@ class PlanningMutation(serializers.Serializer):
             "stop",
             "reorder",
             "remove",
+            "reset",
             "archive",
             "pipe_create",
             "pipe_approve",

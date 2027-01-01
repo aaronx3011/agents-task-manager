@@ -20,6 +20,7 @@ export default function VoiceAgent({
   const [draft, setDraft] = useState(initialDraft);
   const [client, setClient] = useState<PMConversation>();
   const transcript = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
   const hold = useRef(new HoldToTalk());
   const queries = useQueryClient();
   useEffect(() => {
@@ -40,8 +41,17 @@ export default function VoiceAgent({
     retry: false,
   });
   useEffect(() => {
-    transcript.current?.scrollTo({ top: transcript.current.scrollHeight });
-  });
+    if (!client?.entries.length) stickToBottom.current = true;
+    if (!stickToBottom.current) return;
+    const element = transcript.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [client?.entries.length, client?.pending, client?.mode]);
+  const followLatest = () => {
+    const element = transcript.current;
+    if (!element) return;
+    stickToBottom.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight <= 32;
+  };
   const connected = client?.status === "connected";
   const busy = client?.status === "connecting" || Boolean(client?.pending);
   const ready = Boolean(status.data?.configured);
@@ -149,6 +159,7 @@ export default function VoiceAgent({
         role="log"
         aria-label="Conversation transcript"
         aria-live="polite"
+        onScroll={followLatest}
       >
         {!client?.entries.length && (
           <div className="voice-welcome">

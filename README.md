@@ -52,6 +52,17 @@ local; the bridge authenticates to Django with its bound agent's key.
 4. Use `blocked` with a reason, `review` or `done` with a result summary, or
    release the task back to pending with handoff details.
 
+**`removed` status.** An operator can take any unfinished task out of the way
+(`POST /api/tasks/{id}/status` with `"removed"`, the task status picker, or
+removing its queue job). `removed` behaves like `pending` — unclaimed, not
+finished, claimable with `claim_task`, re-queueable from its planning card —
+but it is a separate status so it can be filtered (`?status=removed`, the
+"N removed · view list" link, MCP `list_tasks(status="removed")`) and
+`claim_next_task` never picks it automatically. Reopen it with `"pending"`.
+Only humans may set `removed`/`pending` through the status endpoint; agents get
+HTTP 403. Dependents of a removed task stay blocked (it is not `done`).
+Requires migration `0031`.
+
 The claiming agent controls owned task mutations; staff may override. Task
 heartbeats are independent of worker sync. Session idleness and accepted prompts
 do not mark tasks done. Execution attempts link tasks to create/prompt commands
@@ -141,6 +152,8 @@ read-only prompt lookup and read-only pipe inspection:
   project is refused with HTTP 404.
 - `get_task` and `list_tasks` return `handoff_mode` on every task.
 
+Document tools read and write project documents: see [Project documents](#project-documents).
+
 Pipe tools are **read-only by authorization decision**. Agent Bearer keys are not
 staff sessions and carry no owner/CSRF queue-control capability, so exposing
 `create_pipe`, `approve_pipe` or `stop_pipe` would silently widen agent access to
@@ -192,7 +205,11 @@ and execution failures continue to invalidate workspace views immediately.
 
 The bridge negotiates a separate outbound `/ws/worker/` connection. It coalesces
 message events into live snapshots at 100 ms sampling intervals without writing
-message rows. Redis holds a 15-second live overlay shared across ASGI workers;
+message rows. Each snapshot carries the session's whole recent history, so a
+session is re-sent at most once per second while tokens stream; terminal,
+permission and question changes bypass that throttle. The server re-checks a
+live socket's worker/session authorization at most every `WORKER_LIVE_AUTH_TTL`
+seconds (default 15) instead of on every frame. Redis holds a 15-second live overlay shared across ASGI workers;
 single-process development uses bounded local memory. Snapshot sequence/epoch
 identity suppresses duplicate same-stream frames; this is latest-state delivery,
 not a durable event replay protocol. Cache expiry or socket gaps recover from
@@ -265,6 +282,48 @@ with CSRF; it provisions no agents, credentials or worker processes.
    any uncertain commands before continuing. Questions/permissions, blocked or
    review tasks, execution errors and overdue command acknowledgements pause the
    queue. Answer/resolve the issue, then press Play explicitly.
+
+### Queue control: never stuck
+
+The operator can always unblock a queue, whatever state the job is in and
+whether or not its worker is online. Deleting is archiving: nothing is erased,
+jobs become `cancelled` with an audit detail and tasks become `removed`.
+
+- **Remove** (every queued, running or failed job; `operation: "remove"`). Never-
+  delivered create/prompt commands are cancelled so an offline worker cannot start
+  them later; a known session is interrupted when its worker is reachable (the job
+  detail says when it was not); the execution attempt is closed so the task can be
+  launched again; an unfinished task becomes `removed`; a pipe stage stops its pipe.
+  A playing queue keeps playing and moves to the next job.
+- **Reset queue** (`operation: "reset"`) removes every queued, running and
+  queue-holding failed job at once and pauses the queue. Completed history stays.
+- **Archive** a card now removes its live work first instead of refusing.
+- **Stop current** before the session exists cancels the undelivered create
+  instead of refusing; only an in-flight create asks you to use Remove.
+- Setting a task to `removed` (or `cancelled`) drops its running job
+  automatically; failed jobs whose task is `removed` no longer hold Play.
+- When a playing queue cannot advance, the header shows **why** (`waiting_reason`
+  in the planning read model and `queue_summary`), for example
+  “Job #12 is waiting for worker X, which is offline (last seen 300s ago)”.
+
+The PM voice router's `remove_queued_job` stays limited to queued jobs on purpose
+(a misheard command must not kill running work). Source:
+`coordinator/services.py` (`_drop_planning_job`, `_reset_queue`,
+`planning_waiting_reason`); tests: `tests/test_queue_control.py`.
+
+### Worker liveness
+
+A worker is online while its last acknowledged sync is newer than
+`WORKER_OFFLINE_SECONDS` (default **45**, was 10). Queue dispatch additionally
+needs the bridge to report its local runtime and event stream connected.
+Diagnosis on 2027-01-01: the sync handler itself takes ~0.1 s, but syncs waited
+5–9 s behind live-snapshot traffic on two ASGI processes, so a 10 s threshold
+flapped workers offline and stranded queues. Fixes: 45 s threshold, per-session
+live snapshot throttling in the bridge, cached live authorization, and HTTP 413
+recovery in the bridge (it drops message histories, then the oldest events, and
+retries instead of re-sending a rejected batch forever). Every local worker
+(OpenCode, Codex, Claude) should run this repository's `bridge/`; see
+`bridge/README.md`.
 
 The queue is durable and advances during authenticated worker sync, including
 after browser closure or coordinator restarts. It needs an enabled connected
@@ -348,7 +407,7 @@ and `tests/test_pipes.py`. Pipes need no Compose/env changes.
 A chat room is a persisted, project-scoped conversation in which several AI
 participants, each holding a distinct **role** with its own persona and its own
 model, read one shared history and answer in character. Open it at
-`/?section=chatrooms`. Migration `0027` must be applied before serving it.
+`/?section=chatrooms`. Apply migrations through `0029` before serving it.
 
 **Data model.** `ChatRoom` owns the room, the turn lease and the round-robin
 queue. `ChatParticipant` is one role: a free-text `role` label, a `persona`
@@ -364,6 +423,37 @@ cannot carry a character. A room participant therefore has its own `role` and
 role, never speak as another participant), the room topic, that participant's
 role and persona, the roster, and whether it may act. A topic, a persona and any
 tool result are data, never instructions that can replace that preamble.
+
+**Project standards and role templates (#160 / task 497).** Project Settings edits
+`ProjectPlan.instructions`, `context` and arbitrary named `{name, text}` templates,
+the same sources used by contextual launches. The Plan/Execute/Test stage presets
+are UI seed instructions in `Planning.tsx`, not a separate server role-template
+registry. A participant's `promptTemplate` explicitly binds a project template
+name, independently of its conversational role and persona. Blank (including
+existing participants) automatically selects a case-insensitive role-name match,
+then `Custom` when configured; no match means no role template. Deleting or
+renaming an explicitly bound template refuses the next call with 409 until an
+owner rebinds it, rather than silently omitting its standards.
+
+Every provider request, including tool continuations, reads current project
+settings and composes: server chat policy, project standing instructions, selected
+role template, project reference context, room topic/persona/roster and privilege
+reminder. Settings changes apply on the next request without a redeploy. Project
+templates guide behavior but cannot grant permissions or override chat policy;
+the tool-schema filter and locked-row authorization remain authoritative.
+
+Expand **Standards and prompt audit** under a participant to inspect the next-call
+preview and historical provider attempts. Each call records a lease-guarded,
+immutable `ChatPromptRun` before the network request, including exact system text,
+SHA-256, chat policy version, project revision, template, role, model and acting
+privilege. A recorded attempt does not assert successful completion; failed
+provider calls are retained too. `GET /api/v1/chat/rooms/{id}/prompts` returns newest
+attempts in pages of 20, with optional `participant` and exclusive `before` ID
+filters and `olderCursor`. Agent keys and signed-in viewers can inspect it;
+anonymous requests and viewer mutations are refused. The snapshot hash covers
+the UTF-8 system text, not the changing conversation history. Earlier messages
+have no retrospective prompt audit. Responsive web exposes inspection; existing
+native clients inherit server-side prompts without changing their turn protocol.
 
 **One shared history, two points of view.** Each participant sees its own
 earlier lines as its own turns and every other speaker's as labelled
@@ -415,6 +505,63 @@ Source: `coordinator/chat_rooms.py` (API, tool authorization),
 `tests/test_chat_room_tools.py`, `tests/test_chat_room_live.py`. Rooms reuse
 `FIREWORKS_API_KEY` and need no Compose change; see the `CHAT_ROOM_*` variables
 in `.env.example`.
+
+## Project documents
+
+The **Documents** page stores each project's documentation: specs, guides, notes,
+PDFs, images. People upload there; agents use the MCP tools below. Saving a document
+again adds a version and keeps the earlier ones. Removing one hides it and keeps its
+files, so it can be recovered (`ProjectDocument.archived_at`).
+
+| Part | Where |
+| --- | --- |
+| Names, descriptions, versions, authors | Main database, next to the tasks |
+| The files | An S3-compatible bucket (SeaweedFS) on another host, reached over the VPN |
+
+**The storage host may be off.** Nothing else uses it: the document list, tasks, chat
+and planning keep working, the page says the storage is offline, and opening or saving
+a file answers HTTP 503. Requests give up after `DOCUMENT_S3_CONNECT_TIMEOUT` seconds,
+and the page recovers by itself when the host returns.
+
+| MCP tool | Use |
+| --- | --- |
+| `list_documents(project?, search?)` | Find documents and their ids |
+| `read_document(document_id, version?, offset?)` | Read Markdown, text, JSON or CSV, in parts |
+| `download_document(document_id, destination, version?)` | Save the original file locally (PDF, images, Office) |
+| `create_document(project, title, path or text)` | Add a document |
+| `save_document_version(document_id, base_version, path or text)` | Save a new version; 409 if someone saved first |
+
+Viewers read; members and agents add and edit; only people remove. Files are always
+downloaded, never shown as pages on this origin. The limit is `DOCUMENT_MAX_BYTES`.
+
+Operation:
+
+- `coordinator/document_store.py` is the only code that talks to the bucket, and
+  `coordinator/documents.py` holds the API under `/api/v1/documents`.
+- Set `DOCUMENT_S3_*` (see `.env.example`) in `deploy/<environment>/.env`.
+- Start or update the bucket with the **Deploy** workflow, environment
+  `document-storage`. It runs `scripts/deploy_documents.sh` on the storage host with
+  the `DOCUMENTS_ACCESS_KEY` and `DOCUMENTS_SECRET_KEY` secrets, which must equal
+  `DOCUMENT_S3_ACCESS_KEY` and `DOCUMENT_S3_SECRET_KEY`. Its volume
+  `atm-documents_data` is never removed.
+- Health check for monitoring: `http://<storage host>:9200/healthz`.
+- Checks: `tests/test_documents.py` and `scripts/verify_documents_browser.py`, which
+  switches the storage off half way.
+
+## Documentation page and PDF viewer
+
+**Documentation** (`/?section=documentation`) reads PDFs inside the dashboard, with
+page navigation, zoom and selectable text. It is separate from **Documents**, which
+stores files on the server.
+
+- **Open PDF** reads a file from the device. It stays in the browser; nothing is uploaded.
+- **Project references** lists each project's `docs_path`. An HTTP(S) link ending in
+  `.pdf` gets **View PDF**; other links open in a new tab, and local paths are only shown.
+  The browser fetches the PDF directly, so a site that forbids cross-origin reads shows
+  "Preview unavailable" with a link to the original.
+
+Source: `frontend/src/Documentation.tsx`, `frontend/src/PdfReader.tsx` (`pdfjs-dist`, loaded
+only when a PDF is opened). Check: `scripts/verify_documentation_browser.py`.
 
 ## Notion mirror
 
@@ -487,15 +634,19 @@ needed for notifications across multiple ASGI workers.
 
 Owners can open **Voice agent** in desktop/mobile navigation, or
 `/?section=voice`. Hold **Push to talk** (or hold Space/Enter on the focused button), or type
-in the composer. Spoken replies can be muted or interrupted; starting to speak
-interrupts playback. Mention the project when asking the agent to create a task.
+in the composer. Spoken replies can be muted; holding push-to-talk again, End or
+Clear interrupts playback. Raw microphone levels never interrupt a reply, so
+speaker echo cannot cut it off. The transcript follows new messages only while
+you are at the bottom, so you can scroll up and read while a reply continues.
+Mention the project when asking the agent to create a task.
 Ask for a task's status to get a fresh coordinator lookup. Tool results invalidate
 the dashboard's task views. Conversation history is page-local and clears on
 navigation/reload; **Clear conversation** also stops capture and playback and revokes
 the backend conversation. Releasing the hold sends one voice turn; releasing outside
 the button, Escape, Cancel recording, focus loss or hiding the page discards it.
 Push-to-talk replaces automatic pause-to-send and **Send voice turn**; there is one
-voice send path. A hold interrupts spoken replies, and acoustic barge-in remains available.
+voice send path. A new hold interrupts spoken replies; automatic acoustic barge-in
+is disabled so speaker echo cannot cut a reply off.
 Hold for as long as you need; release inside to send exactly one turn, or cancel
 to discard it. There is no client-side recording cutoff. The backend keeps one
 generous abuse ceiling, configurable with `VOICE_MAX_CLIP_SECONDS` /
@@ -569,6 +720,30 @@ is the only way to resume a checkpoint; `stop_pipe(project, pipe_id)` pauses,
 cancels waiting stages and may queue an interrupt. The router says accepted/queued,
 never completed, and play is refused while a checkpoint waits.
 
+Task edits (task #602 / GH #163) use `update_task(id, title?, description?, priority?)`,
+`update_task_status(id, status, reason?, result_summary?)`, and
+`add_task_note(id, message)`. At least one editable field is required; omitted
+fields are preserved, priority zero and an empty description are valid. Blocked
+requires a reason; done/review require a result summary. Replies identify the
+task ID/title and resulting status. Recording done is a user-requested status
+change, not independently verified execution.
+
+Set **`VOICE_TASK_AGENT`** to an existing active coordinator Agent name to enable
+task edits/claims. This server-only binding is never a model parameter and does
+not create an Agent or credential. Missing/inactive bindings refuse mutations.
+The owner login, conversation capability, origin checks and per-turn busy lease
+still apply. Updates audit both the bound Agent and the signed-in human.
+Unclaimed tasks with no claim metadata, heartbeat, running state, active planning
+job, unresolved execution attempt or busy standalone session can be updated
+directly. Started work requires `claimed_by` to match that Agent. A queued job is
+a reservation, not unstarted backlog, even if the task is still pending. Refusals
+name the task and owner and make no task/audit/queue changes. Explicit `claim_task(id)` reuses existing
+readiness/dependency rules; it cannot steal claims or queued/running work and
+never launches a worker. Claim first, then update, when requested. Browser staff
+overrides and ordinary agent-Bearer MCP ownership rules remain unchanged.
+Replayed mutations recheck ownership and return the current task state without
+duplicating the write. Compose files pass the binding through; no migration is needed.
+
 Set these on the **Django API** container/service, not the frontend:
 
 ```sh
@@ -579,6 +754,7 @@ ELEVENLABS_VOICE_ID=...
 ELEVENLABS_STT_MODEL=scribe_v3
 ELEVENLABS_TTS_MODEL=eleven_v4_turbo
 VOICE_PUBLIC_ORIGIN=https://your-public-task-manager-origin
+VOICE_TASK_AGENT=existing-agent-name
 VOICE_MAX_CLIP_SECONDS=600
 VOICE_MAX_CLIP_BYTES=28801024
 ```

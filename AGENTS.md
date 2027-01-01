@@ -64,6 +64,7 @@ people in the SPA. `DJANGO_ADMIN_ENABLED`/`DJANGO_ADMIN_PATH` disable or move it
 Checks: `uv run ruff check .`, `uv run ruff format --check .`,
 `uv run python manage.py check`, `uv run python manage.py makemigrations --check --dry-run`,
 and `uv run pytest`. Run the suite against PostgreSQL for row-lock guarantees.
+Set `TEST_REDIS_URL` to a disposable Redis to include the idle WebSocket test (CI does).
 API contract: `openapi/schema.json` is generated from the DRF views and the TypeScript
 types in `frontend/src/api-client/` are generated from it; run `scripts/update_api_client.sh`
 after any API change (CI fails on drift). New frontend calls use `api`/`unwrap` from

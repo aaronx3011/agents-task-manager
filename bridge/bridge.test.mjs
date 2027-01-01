@@ -10,6 +10,7 @@ import { OpenCodeConnection, consumeSSE } from "./opencode.mjs"
 import { workerSettings } from "./settings.mjs"
 import { CommandReceipts } from "./receipts.mjs"
 import { sanitizeSync, startWorker } from "./worker.mjs"
+import { LiveSnapshots } from "./live.mjs"
 
 const fixtures = new WeakMap()
 
@@ -430,4 +431,57 @@ test("SSE decoding preserves fragmented UTF-8 and CRLF frames", async () => {
     for (const byte of bytes) yield new Uint8Array([byte])
   })(), (event) => events.push(event))
   assert.deepEqual(events, [{ text: "héllo" }])
+})
+
+test("HTTP 413 drops message histories and retries instead of freezing the worker offline", async (t) => {
+  const directory = await state(t)
+  const local = await localServer(t, { history: [{ info: { id: "msg_1", role: "user" }, parts: [] }] })
+  let rejected = 0
+  let accepted
+  const hub = await serve(t, (request, response, body) => {
+    const envelope = JSON.parse(body)
+    if (envelope.updates.length && !rejected) {
+      rejected++
+      response.writeHead(413, { "Content-Type": "application/json" })
+      return response.end("{}")
+    }
+    if (rejected && !accepted) accepted = envelope
+    json(response, ack(envelope))
+  })
+  await worker(t, local, hub, directory)
+  await until(() => accepted)
+  assert.equal(rejected, 1)
+  // The same batch was retried at once, minus the rejected histories.
+  assert.deepEqual(accepted.updates, [])
+  assert.equal(accepted.meta.connected, true)
+})
+
+test("live snapshots are throttled per session except for urgent changes", async () => {
+  const controller = new AbortController()
+  const reads = []
+  const live = new LiveSnapshots({
+    coordinatorURL: "http://127.0.0.1:9", worker: "fixture", key: "k".repeat(40),
+    signal: controller.signal, sessions: new Map([["ses_a", { id: "ses_a" }]]), messageLimit: 5,
+    wake: () => {}, minInterval: 10000,
+    connection: { messages: async (session) => { reads.push(session.id); return [] } },
+  })
+  const sent = []
+  live.ready = true
+  live.send = (value) => sent.push(value)
+  try {
+    const delta = { type: "message.part.delta", properties: { sessionID: "ses_a" } }
+    live.observe(delta, "ses_a")
+    await live.flush()
+    for (let n = 0; n < 20; n++) {
+      live.observe(delta, "ses_a")
+      await live.flush()
+    }
+    assert.equal(sent.length, 1, "streaming deltas must not resend the whole history")
+    live.observe({ type: "session.idle", properties: { sessionID: "ses_a" } }, "ses_a")
+    await live.flush()
+    assert.equal(sent.length, 2, "terminal changes bypass the throttle")
+    assert.deepEqual(reads, ["ses_a", "ses_a"])
+  } finally {
+    controller.abort()
+  }
 })

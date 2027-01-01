@@ -110,6 +110,8 @@ class TaskQuerySet(models.QuerySet):
         unfinished = Task.objects.filter(dependents__pk=OuterRef("pk")).exclude(
             status=Task.Status.DONE
         )
+        # Automatic claiming only picks pending work. A removed task is claimable
+        # explicitly (claim_task, a re-queued card) but never auto-picked (#queue-control).
         return self.filter(~Exists(unfinished), status=Task.Status.PENDING, claimed_by__isnull=True)
 
     def stale(self, minutes=15):
@@ -127,6 +129,10 @@ class Task(models.Model):
         REVIEW = "review", "Review"
         DONE = "done", "Done"
         CANCELLED = "cancelled", "Cancelled"
+        # Taken out of the queue by an operator. Behaves like pending (unclaimed,
+        # not finished, claimable explicitly, re-queueable) but is kept separate so
+        # it can be filtered and is never picked by claim_next_task.
+        REMOVED = "removed", "Removed"
 
     class HandoffMode(models.TextChoices):
         OFF = "off", "Off"
@@ -173,6 +179,10 @@ class Task(models.Model):
                 name="pending_tasks_unclaimed",
             ),
             models.CheckConstraint(
+                condition=~Q(status="removed") | Q(claimed_by__isnull=True),
+                name="removed_tasks_unclaimed",
+            ),
+            models.CheckConstraint(
                 condition=~Q(status="in_progress") | Q(claimed_by__isnull=False),
                 name="in_progress_tasks_claimed",
             ),
@@ -195,7 +205,7 @@ class Task(models.Model):
     @property
     def is_ready(self):
         return (
-            self.status == self.Status.PENDING
+            self.status in CLAIMABLE_STATUSES
             and self.claimed_by_id is None
             and not self.depends_on.exclude(status=self.Status.DONE).exists()
         )
@@ -204,6 +214,9 @@ class Task(models.Model):
         return TaskEvent.objects.create(
             task=self, agent=agent, event_type=event_type, message=message, actor_user=actor_user
         )
+
+
+CLAIMABLE_STATUSES = frozenset({Task.Status.PENDING, Task.Status.REMOVED})
 
 
 class TaskEvent(models.Model):
@@ -900,6 +913,9 @@ class ChatParticipant(models.Model):
     position = models.PositiveSmallIntegerField()
     role = models.CharField(max_length=60)
     persona = models.TextField(blank=True)
+    # Named ProjectPlan template, not the free-text conversational role label.
+    # Blank resolves a matching role name, then the project's custom template.
+    prompt_template = models.CharField(max_length=100, blank=True)
     kind = models.CharField(max_length=16, choices=Kind.choices, default=Kind.PROVIDER)
     model = models.JSONField(null=True, blank=True)
     worker = models.ForeignKey(
@@ -931,6 +947,20 @@ class ChatParticipant(models.Model):
 
     def __str__(self):
         return f"Room {self.room_id} {self.position}:{self.role}"
+
+
+class ChatPromptRun(models.Model):
+    """Immutable snapshot recorded before each provider attempt, even failed calls."""
+
+    room = models.ForeignKey(ChatRoom, on_delete=models.PROTECT, related_name="prompt_runs")
+    participant = models.ForeignKey(ChatParticipant, null=True, on_delete=models.SET_NULL)
+    turn = models.PositiveIntegerField()
+    role = models.CharField(max_length=60)
+    snapshot = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
 
 
 class ChatMessage(models.Model):
@@ -1042,3 +1072,55 @@ class ChatWorkerTurn(models.Model):
 
     def __str__(self):
         return f"Room {self.room_id} turn {self.turn} participant {self.participant_id}"
+
+
+class ProjectDocument(models.Model):
+    """A project's document. Names live here; the files live in the document bucket.
+
+    Archiving hides a document but keeps its versions and files, so it can be undone.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="documents")
+    title = models.CharField(max_length=200)
+    filename = models.CharField(max_length=200)
+    description = models.CharField(max_length=1000, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.CharField(max_length=160, blank=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.CharField(max_length=160, blank=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "filename"],
+                condition=Q(archived_at__isnull=True),
+                name="document_filename_once_per_project",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.project_id}/{self.filename}"
+
+
+class DocumentVersion(models.Model):
+    """One immutable file. Saving a document again adds a version, never replaces one."""
+
+    document = models.ForeignKey(ProjectDocument, on_delete=models.CASCADE, related_name="versions")
+    number = models.PositiveIntegerField()
+    storage_key = models.CharField(max_length=200, unique=True, editable=False)
+    content_type = models.CharField(max_length=120)
+    size = models.PositiveBigIntegerField()
+    sha256 = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.CharField(max_length=160)
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [
+            models.UniqueConstraint(fields=["document", "number"], name="document_version_once")
+        ]
+
+    def __str__(self):
+        return f"Document {self.document_id} version {self.number}"

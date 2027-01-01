@@ -26,7 +26,7 @@ from . import services
 from .auth import IsOwner
 from .conversation_limits import limits
 from .dbretry import retry_sqlite
-from .models import Project, ProjectPlan, Task, VoiceConversation, VoiceToolResult
+from .models import Agent, Project, ProjectPlan, Task, VoiceConversation, VoiceToolResult
 from .queries import filter_tasks, task_queryset
 from .serializers import (
     NoteSerializer,
@@ -243,6 +243,17 @@ class QueueEditInput(serializers.Serializer):
     agent = serializers.CharField(max_length=100, required=False, allow_blank=True)
 
 
+class TaskEditInput(serializers.Serializer):
+    title = serializers.CharField(max_length=300, required=False)
+    description = serializers.CharField(max_length=50000, required=False, allow_blank=True)
+    priority = serializers.IntegerField(min_value=-2147483648, max_value=2147483647, required=False)
+
+    def validate(self, data):
+        if not data:
+            raise serializers.ValidationError("Pass at least one field to update")
+        return data
+
+
 class LaunchInput(serializers.Serializer):
     id = serializers.IntegerField(min_value=1, required=False)
     project = serializers.SlugField(required=False)
@@ -316,6 +327,10 @@ def validated_tool(operation, data):
         serializer = StatusUpdateSerializer(data=payload)
     elif operation == "add_task_note":
         serializer = NoteSerializer(data=payload)
+    elif operation == "update_task":
+        serializer = TaskEditInput(
+            data={key: value for key, value in payload.items() if key != "id"}
+        )
     elif operation == "launch_task":
         serializer = LaunchInput(data=payload)
     elif operation == "create_pipe":
@@ -352,6 +367,19 @@ def validated_tool(operation, data):
 def task_card(task):
     data = TaskSerializer(task_queryset().get(pk=task.pk)).data
     return {**data, "url": f"{settings.VOICE_PUBLIC_ORIGIN}/?task={task.pk}"}
+
+
+def router_task_actor(task_id, user):
+    agent = Agent.objects.filter(name=settings.VOICE_TASK_AGENT, is_active=True).first()
+    if not agent:
+        task = get_object_or_404(Task, pk=task_id)
+        _, owner = services.task_update_reservation(task)
+        raise services.TaskError(
+            f'Task #{task.pk} "{task.title}" (owner: {owner}): update refused; '
+            "VOICE_TASK_AGENT must name an existing active Agent. Nothing was changed.",
+            403,
+        )
+    return {"agent": agent, "human_actor": user.get_username()}
 
 
 def run_tool(operation, args, user):
@@ -473,10 +501,20 @@ def run_tool(operation, args, user):
         args["depends_on"] = [task.pk for task in args.get("depends_on", [])]
         return task_card(services.create_task(**actor, **args))
     task_id = args.pop("id")
+    # The model cannot choose an identity or acquire the staff override. The
+    # existing Agent claim remains authoritative, with the human also audited.
+    actor = router_task_actor(task_id, user)
+    if operation == "claim_task":
+        return task_card(services.voice_claim_task(task_id=task_id, **actor))
     if operation == "update_task_status":
-        return task_card(services.update_status(task_id=task_id, **actor, **args))
-    services.add_note(task_id=task_id, **actor, **args)
-    return {"ok": True, "task_id": task_id}
+        return task_card(
+            services.update_status(task_id=task_id, **actor, **args, allow_unstarted=True)
+        )
+    if operation == "update_task":
+        return task_card(
+            services.edit_task(task_id=task_id, changes=args, **actor, allow_unstarted=True)
+        )
+    return task_card(services.add_note(task_id=task_id, **actor, **args, allow_unstarted=True))
 
 
 @retry_sqlite
@@ -506,10 +544,18 @@ def execute_tool(conversation, operation, body):
         json.dumps([operation, canonical], sort_keys=True).encode()
     ).hexdigest()
     # play_queue is naturally idempotent and must re-check live state each call.
-    writes = {"create_task", "update_task_status", "add_task_note", "launch_task"}
+    writes = {"create_task", "update_task_status", "add_task_note", "update_task", "launch_task"}
     if operation in writes:
         previous = session.tool_results.filter(fingerprint=fingerprint).first()
         if previous:
+            if operation in {"update_task", "update_task_status", "add_task_note"}:
+                actor = router_task_actor(args["id"], session.user)
+                services.lock_router_task_update(args["id"])
+                task = services.get_locked(args["id"])
+                services.require_owner(task, **actor, allow_unstarted=True)
+                # A cached acknowledgement is not a new write, and its old
+                # status must not masquerade as the current task state.
+                return {"result": task_card(task), "replayed": True}
             return {"result": previous.result, "replayed": True}
     result = json.loads(json.dumps(run_tool(operation, args, session.user), cls=DjangoJSONEncoder))
     # Reads refresh live state on each call; do not reuse cached status answers.
@@ -552,7 +598,14 @@ class VoiceToolView(APIView):
         },
         responses=OpenApiTypes.OBJECT,
         description=(
-            "Owner-scoped PM capability tool. Queue operations: get_queue/play_queue/"
+            "Owner-scoped PM capability tool. Task operations: update_task edits title, "
+            "description or priority (at least one); update_task_status requires reason for "
+            "blocked and result_summary for done/review; add_task_note appends an audited note. "
+            "VOICE_TASK_AGENT binds an existing active Agent server-side. Unclaimed/unstarted "
+            "tasks can be edited directly; started/queued/running tasks require that Agent's "
+            "claim. claim_task reuses readiness rules, never steals a reservation or launches "
+            "work. Refusals name task and owner and are mutation-free; successful task actions "
+            "return current id/title/status. Queue operations: get_queue/play_queue/"
             "pause_queue/stop_queue require project; remove_queued_job requires project and "
             "job_id; retarget_queued_job also requires at least one of worker, agent, model "
             "(provider/model). Only queued jobs can be removed/retargeted. Responses contain "

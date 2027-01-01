@@ -32,11 +32,8 @@ export class PMConversation {
   private closed = false;
   private controller = new AbortController();
   private stream?: MediaStream;
-  private context?: AudioContext;
   private capture?: Capture;
-  private samples?: Float32Array<ArrayBuffer>;
   private mime?: string;
-  private monitor?: ReturnType<typeof setInterval>;
   private speechController?: AbortController;
   private starting?: Promise<void>;
 
@@ -123,11 +120,8 @@ export class PMConversation {
     return this.starting;
   }
   private async microphone(generation: number) {
-    clearInterval(this.monitor);
     this.stream?.getTracks().forEach((track) => track.stop());
-    void this.context?.close();
     this.stream = undefined;
-    this.context = undefined;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
@@ -140,14 +134,6 @@ export class PMConversation {
       return;
     }
     this.stream = stream;
-    const context = new AudioContext();
-    this.context = context;
-    await context.resume();
-    if (!this.current(generation)) return;
-    const analyser = context.createAnalyser();
-    context.createMediaStreamSource(stream).connect(analyser);
-    analyser.fftSize = 2048;
-    this.samples = new Float32Array(analyser.fftSize);
     const mime = ["audio/webm", "audio/mp4", "audio/ogg"].find((type) =>
       MediaRecorder.isTypeSupported(type),
     );
@@ -156,22 +142,6 @@ export class PMConversation {
         "This browser cannot record a supported audio format. Use typed chat.",
       );
     this.mime = mime;
-    this.monitor = setInterval(() => {
-      if (
-        !this.current(generation) ||
-        this.micMuted ||
-        this.pending ||
-        this.mode !== "speaking"
-      )
-        return;
-      const samples = this.samples;
-      if (!samples) return;
-      analyser.getFloatTimeDomainData(samples);
-      const rms = Math.sqrt(
-        samples.reduce((sum, value) => sum + value * value, 0) / samples.length,
-      );
-      if (rms > 0.025) this.interrupt();
-    }, 100);
   }
   /** Press-and-hold capture; the existing MediaRecorder/WAV upload path is unchanged. */
   async beginPushToTalk() {
@@ -180,6 +150,8 @@ export class PMConversation {
     const generation = this.generation;
     this.error = "";
     this.notice = "";
+    // A hold is the deliberate barge-in. Never infer barge-in from raw mic
+    // levels: speaker echo was aborting replies partway through playback.
     this.interrupt();
     this.capturing = true;
     this.captureReady = false;
@@ -454,16 +426,12 @@ export class PMConversation {
     ++this.generation;
     this.controller.abort();
     this.controller = new AbortController();
-    clearInterval(this.monitor);
     this.releasePushToTalk("cancel");
     this.capturing = false;
     this.notice = "";
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = undefined;
-    this.samples = undefined;
     this.mime = undefined;
-    void this.context?.close();
-    this.context = undefined;
     this.interrupt();
     const grant = this.grant;
     this.grant = undefined;

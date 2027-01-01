@@ -16,6 +16,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  FileText,
   Command,
   Layers3,
   LayoutGrid,
@@ -50,7 +51,7 @@ import { useLocationState } from "./location";
 import { useSessionLibrary } from "./session-library";
 import { TaskList } from "./TaskList";
 import { ModalBoundary } from "./ModalBoundary";
-import { LABELS, STATUSES } from "./types";
+import { isListOnly, LABELS, STATUSES } from "./types";
 import type { Agent } from "./types";
 import {
   Age,
@@ -72,6 +73,8 @@ const Configuration = lazy(() => import("./Configuration"));
 const ActivityPage = lazy(() => import("./ActivityPage"));
 const Planning = lazy(() => import("./Planning"));
 const ChatRooms = lazy(() => import("./ChatRooms"));
+const Documents = lazy(() => import("./Documents"));
+const Documentation = lazy(() => import("./Documentation"));
 const UsersPage = lazy(() =>
   import("./Users").then((module) => ({ default: module.UsersPage })),
 );
@@ -386,6 +389,17 @@ export default function App() {
             <MessagesSquare size={17} /> Chat rooms
           </button>
           <button
+            className={`nav-link ${location.section === "documents" ? "active" : ""}`}
+            onClick={() =>
+              navigate(
+                { section: "documents", document: null, task: null },
+                true,
+              )
+            }
+          >
+            <FileText size={17} /> Documents
+          </button>
+          <button
             className={`nav-link ${agentsOpen ? "subtle-active" : ""}`}
             onClick={() => {
               if (location.section !== "tasks") {
@@ -474,16 +488,14 @@ export default function App() {
                 </button>
               </>
             )}
-            <a
-              className="nav-link"
-              href="https://github.com/aaronx3011/agents-task-manager/issues/3"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              className={`nav-link ${location.section === "documentation" ? "active" : ""}`}
+              onClick={() =>
+                navigate({ section: "documentation", task: null }, true)
+              }
             >
-              <BookOpen size={16} />
-              Documentation
-              <ArrowUpRight size={13} />
-            </a>
+              <BookOpen size={16} /> Documentation
+            </button>
             <div className="user-bar">
               <button
                 className="user-bar-identity"
@@ -526,25 +538,29 @@ export default function App() {
               <span>Workspace</span>
               <ChevronRight size={13} />
               <strong>
-                {location.section === "voice"
-                  ? "Voice agent"
-                  : location.section === "chatrooms"
-                    ? "Chat rooms"
-                    : location.section === "planning"
-                      ? project?.name || "Project planning"
-                      : location.section === "opencodes"
-                        ? "Connected OpenCodes"
-                        : location.section === "sessions"
-                          ? "Sessions"
-                          : location.section === "activity"
-                            ? "Activity"
-                            : location.section === "configuration"
-                              ? "Configuration"
-                              : location.section === "users"
-                                ? "Users & invites"
-                                : location.section === "account"
-                                  ? "Account"
-                                  : project?.name || "All projects"}
+                {location.section === "documentation"
+                  ? "Documentation"
+                  : location.section === "voice"
+                    ? "Voice agent"
+                    : location.section === "chatrooms"
+                      ? "Chat rooms"
+                      : location.section === "documents"
+                        ? "Documents"
+                        : location.section === "planning"
+                          ? project?.name || "Project planning"
+                          : location.section === "opencodes"
+                            ? "Connected OpenCodes"
+                            : location.section === "sessions"
+                              ? "Sessions"
+                              : location.section === "activity"
+                                ? "Activity"
+                                : location.section === "configuration"
+                                  ? "Configuration"
+                                  : location.section === "users"
+                                    ? "Users & invites"
+                                    : location.section === "account"
+                                      ? "Account"
+                                      : project?.name || "All projects"}
               </strong>
             </div>
             <div className="topbar-actions">
@@ -610,6 +626,17 @@ export default function App() {
               Chat rooms
             </button>
             <button
+              aria-pressed={location.section === "documents"}
+              onClick={() =>
+                navigate(
+                  { section: "documents", document: null, task: null },
+                  true,
+                )
+              }
+            >
+              Documents
+            </button>
+            <button
               aria-pressed={location.section === "activity"}
               onClick={() =>
                 navigate({ section: "activity", task: null }, true)
@@ -646,6 +673,14 @@ export default function App() {
               </>
             )}
             <button
+              aria-pressed={location.section === "documentation"}
+              onClick={() =>
+                navigate({ section: "documentation", task: null }, true)
+              }
+            >
+              Documentation
+            </button>
+            <button
               aria-pressed={location.section === "account"}
               onClick={() => navigate({ section: "account", task: null }, true)}
             >
@@ -672,6 +707,29 @@ export default function App() {
               fallback={<Loading label="Opening chat rooms…" />}
             >
               <ChatRooms project={filters.project} canManage={canManage} />
+            </Suspense>
+          ) : location.section === "documentation" ? (
+            <Suspense
+              key="documentation"
+              fallback={<Loading label="Opening documentation…" />}
+            >
+              <Documentation
+                projects={data?.projects || []}
+                current={filters.project}
+              />
+            </Suspense>
+          ) : location.section === "documents" ? (
+            <Suspense
+              key="documents"
+              fallback={<Loading label="Opening documents…" />}
+            >
+              <Documents
+                projects={data?.projects || []}
+                project={filters.project}
+                document={location.document}
+                canWrite={canWrite}
+                navigate={navigate}
+              />
             </Suspense>
           ) : location.section === "planning" ? (
             <Suspense
@@ -764,7 +822,7 @@ export default function App() {
                 <div className="view-tabs" role="group" aria-label="Task view">
                   <button
                     aria-pressed={location.view === "kanban"}
-                    disabled={filters.status === "cancelled"}
+                    disabled={isListOnly(filters.status)}
                     onClick={() => change({ view: "kanban" })}
                   >
                     <LayoutGrid size={15} />
@@ -843,7 +901,7 @@ export default function App() {
                   onChange={(event) =>
                     filter({
                       status: event.target.value,
-                      ...(event.target.value === "cancelled"
+                      ...(isListOnly(event.target.value)
                         ? { view: "list" }
                         : {}),
                     })
@@ -932,6 +990,17 @@ export default function App() {
                         }
                       >
                         {data?.counts.cancelled} cancelled · view list
+                      </button>
+                    )}
+                  {location.view === "kanban" &&
+                    Boolean(data?.counts.removed) && (
+                      <button
+                        className="summary-note"
+                        onClick={() =>
+                          filter({ view: "list", status: "removed" })
+                        }
+                      >
+                        {data?.counts.removed} removed · view list
                       </button>
                     )}
                 </div>

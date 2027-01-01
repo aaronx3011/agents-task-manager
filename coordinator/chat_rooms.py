@@ -35,6 +35,7 @@ from .models import (
     ChatRoom,
     ChatToolResult,
     Project,
+    ProjectPlan,
     WorkerSession,
 )
 from .voice import run_tool, validated_tool
@@ -62,15 +63,27 @@ def room_card(room, detail=False):
             participant_card(item) for item in room.participants.order_by("position", "pk")
         ]
         card["limits"] = chat_runtime.limits()
+        plan = room.project.plan if hasattr(room.project, "plan") else None
+        card["promptTemplates"] = [item["name"] for item in plan.templates] if plan else []
     return card
 
 
 def participant_card(participant):
+    try:
+        effective = chat_policy.prompt_snapshot(
+            participant.room,
+            participant,
+            list(participant.room.participants.order_by("position", "pk")),
+        )
+    except services.TaskError as error:
+        effective = {"error": str(error)}
     return {
         "id": participant.pk,
         "position": participant.position,
         "role": participant.role,
         "persona": participant.persona,
+        "promptTemplate": participant.prompt_template,
+        "effectivePrompt": effective,
         "kind": participant.kind,
         "model": participant.model,
         "worker": participant.worker.name if participant.worker_id else None,
@@ -116,6 +129,7 @@ class RoomPatchInput(serializers.Serializer):
 
 class ParticipantInput(serializers.Serializer):
     role = serializers.CharField(max_length=60)
+    promptTemplate = serializers.CharField(max_length=100, allow_blank=True, required=False)
     persona = serializers.CharField(max_length=20000, allow_blank=True, required=False)
     kind = serializers.ChoiceField(choices=ChatParticipant.Kind.choices, required=False)
     model = ChatModelChoice(required=False)
@@ -128,6 +142,7 @@ class ParticipantInput(serializers.Serializer):
 
 class ParticipantPatchInput(serializers.Serializer):
     role = serializers.CharField(max_length=60, required=False)
+    promptTemplate = serializers.CharField(max_length=100, allow_blank=True, required=False)
     persona = serializers.CharField(max_length=20000, allow_blank=True, required=False)
     model = ChatModelChoice(required=False)
     agent = serializers.CharField(max_length=100, required=False, allow_blank=True)
@@ -175,6 +190,52 @@ def room_queryset():
 
 def get_room(pk):
     return get_object_or_404(room_queryset(), pk=pk)
+
+
+def validate_prompt_template(room, name):
+    plan = ProjectPlan.objects.filter(project_id=room.project_id).first()
+    if name and (not plan or not any(item["name"] == name for item in plan.templates)):
+        raise serializers.ValidationError({"promptTemplate": "Choose an existing project prompt"})
+
+
+class PromptRunsView(RoomView):
+    @extend_schema(
+        operation_id="chat_prompt_runs_list",
+        parameters=[
+            OpenApiParameter("before", int, description="Exclusive older audit ID."),
+            OpenApiParameter("participant", int, description="Participant ID filter."),
+        ],
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request, pk):
+        rows = get_room(pk).prompt_runs.all()
+        try:
+            for field, column in (("before", "pk__lt"), ("participant", "participant_id")):
+                if field in request.query_params:
+                    value = int(request.query_params[field])
+                    if value < 1:
+                        raise ValueError
+                    rows = rows.filter(**{column: value})
+        except (TypeError, ValueError):
+            raise services.TaskError("Invalid prompt audit cursor or participant", 400) from None
+        page = list(rows.order_by("-pk")[:21])
+        return Response(
+            {
+                "items": [
+                    {
+                        "id": row.pk,
+                        "turn": row.turn,
+                        "participantId": row.participant_id,
+                        "role": row.role,
+                        "prompt": row.snapshot,
+                        "createdAt": row.created_at.isoformat(),
+                        "state": "provider_attempt",
+                    }
+                    for row in page[:20]
+                ],
+                "olderCursor": page[19].pk if len(page) > 20 else None,
+            }
+        )
 
 
 def resolve_model(payload, kind, worker):
@@ -329,6 +390,7 @@ class ParticipantsView(RoomView):
         if room is None:
             return Response({"detail": "Not found."}, status=404)
         existing = list(room.participants.order_by("position", "pk"))
+        validate_prompt_template(room, payload.get("promptTemplate", ""))
         if len(existing) >= settings.CHAT_ROOM_MAX_PARTICIPANTS:
             chat_runtime.full("participants", settings.CHAT_ROOM_MAX_PARTICIPANTS)
         if any(item.role == payload["role"] for item in existing):
@@ -347,6 +409,7 @@ class ParticipantsView(RoomView):
             position=position,
             role=payload["role"],
             persona=payload.get("persona", ""),
+            prompt_template=payload.get("promptTemplate", ""),
             kind=kind,
             model=model,
             worker=worker,
@@ -378,6 +441,10 @@ class ParticipantDetailView(RoomView):
         if participant is None:
             return Response({"detail": "Not found."}, status=404)
         fields = []
+        if "promptTemplate" in payload:
+            validate_prompt_template(room, payload["promptTemplate"])
+            participant.prompt_template = payload["promptTemplate"]
+            fields.append("prompt_template")
         if "role" in payload:
             if room.participants.filter(role=payload["role"]).exclude(pk=participant.pk).exists():
                 raise serializers.ValidationError({"role": "This room already has that role"})

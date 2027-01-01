@@ -3,10 +3,12 @@
 import asyncio
 import hashlib
 import json
+import time
 from contextlib import suppress
 from functools import wraps
 from uuid import uuid4
 
+from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
@@ -53,6 +55,11 @@ class WorkerLiveConsumer(AsyncJsonWebsocketConsumer):
         self.worker_id = None
         self.epoch = str(uuid4())
         self.sequence = 0
+        # Authorization cache: every live frame used to run two DB queries on the
+        # process's single thread-sensitive executor, delaying every sync HTTP view
+        # (worker sync included) behind live traffic. Revocation applies within TTL.
+        self.auth_valid_until = 0.0
+        self.known_sessions = {}
         await self.accept()
         self.authentication_timeout = asyncio.create_task(self.expire_unauthenticated())
 
@@ -84,8 +91,26 @@ class WorkerLiveConsumer(AsyncJsonWebsocketConsumer):
         self.key_hash = worker.agent.api_key_hash
         return True
 
+    async def authorized(self, session_id=None):
+        now = time.monotonic()
+        ttl = settings.WORKER_LIVE_AUTH_TTL
+        if now < self.auth_valid_until and (
+            session_id is None or self.known_sessions.get(session_id, 0) > now
+        ):
+            return True
+        valid = await self.authorized_in_database(session_id)
+        if valid:
+            self.auth_valid_until = now + ttl
+            if session_id is not None:
+                if len(self.known_sessions) >= 500:
+                    self.known_sessions = {
+                        key: until for key, until in self.known_sessions.items() if until > now
+                    }
+                self.known_sessions[session_id] = now + ttl
+        return valid
+
     @database_read
-    def authorized(self, session_id=None):
+    def authorized_in_database(self, session_id=None):
         valid = Worker.objects.filter(
             pk=self.worker_id,
             is_enabled=True,
@@ -150,7 +175,9 @@ class WorkerLiveConsumer(AsyncJsonWebsocketConsumer):
             return
         if content["type"] == "gap":
             try:
-                await database_sync_to_async(cache.delete)(snapshot_key(self.worker_id, session_id))
+                await sync_to_async(cache.delete, thread_sensitive=False)(
+                    snapshot_key(self.worker_id, session_id)
+                )
                 await self.channel_layer.group_send(
                     session_group(self.worker_id, session_id),
                     {
@@ -190,7 +217,7 @@ class WorkerLiveConsumer(AsyncJsonWebsocketConsumer):
             ],
         }
         try:
-            await database_sync_to_async(cache.set)(
+            await sync_to_async(cache.set, thread_sensitive=False)(
                 snapshot_key(self.worker_id, session_id), snapshot, settings.WORKER_LIVE_TTL
             )
             await self.channel_layer.group_send(

@@ -5,6 +5,7 @@ export const STATUSES = [
   "review",
   "done",
   "cancelled",
+  "removed",
 ] as const;
 export type Status = (typeof STATUSES)[number];
 export const LABELS: Record<Status, string> = {
@@ -14,8 +15,14 @@ export const LABELS: Record<Status, string> = {
   review: "In review",
   done: "Done",
   cancelled: "Cancelled",
+  removed: "Removed",
 };
-export const LANES = STATUSES.filter((status) => status !== "cancelled");
+// Statuses shown only in the list view (not as kanban lanes). "removed" is a task
+// an operator took out of a queue: unclaimed and re-queueable, like pending.
+export const LIST_ONLY: readonly Status[] = ["cancelled", "removed"];
+export const isListOnly = (status: string) =>
+  (LIST_ONLY as readonly string[]).includes(status);
+export const LANES = STATUSES.filter((status) => !isListOnly(status));
 export interface Task {
   id: number;
   title: string;
@@ -103,11 +110,14 @@ export interface LocationState {
     | "sessions"
     | "voice"
     | "chatrooms"
+    | "documents"
+    | "documentation"
     | "activity"
     | "configuration"
     | "planning"
     | "users"
     | "account";
+  document: string;
   worker: string;
   session: string;
   filters: Filters;

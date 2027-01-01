@@ -12,11 +12,15 @@ Two invariants live here:
   treated as sufficient.
 """
 
+import hashlib
+
 from django.conf import settings
 
+from .models import ProjectPlan
+from .services import TaskError
 from .voice_policy import REQUIRED, TOOL_SCHEMAS, field
 
-POLICY_VERSION = "chat-room-2026-11-25.1"
+POLICY_VERSION = "chat-room-2026-11-30.1"
 
 PREAMBLE = """You are one participant in a multi-participant chat room inside Agent Task
 Manager. Several different AI participants share this one conversation, each
@@ -170,9 +174,60 @@ def roster_line(participant):
     return f"- {participant.role} ({label})"
 
 
-def system_prompt(room, participant, roster):
-    """Compose the server-owned prompt: preamble, topic, persona, roster, privileges."""
+def prompt_snapshot(room, participant, roster):
+    """Read current settings, never a cached related plan or launch snapshot.
+
+    Settings templates have arbitrary owner-defined names (not a closed enum).
+    Legacy participants inherit a role-name match, then Custom, if configured.
+    An explicitly bound template must exist: deletion cannot silently drop rules.
+    """
+    plan = ProjectPlan.objects.filter(project_id=room.project_id).first()
+    templates = plan.templates if plan else []
+    selected = participant.prompt_template
+    template = next((item for item in templates if item["name"] == selected), None)
+    if selected and template is None:
+        raise TaskError(
+            f"Project prompt template '{selected}' is missing; rebind this participant", 409
+        )
+    if not selected:
+        template = next(
+            (item for item in templates if item["name"].casefold() == participant.role.casefold()),
+            None,
+        ) or next((item for item in templates if item["name"].casefold() == "custom"), None)
+    selected = template["name"] if template else ""
     sections = [PREAMBLE.strip()]
+    sections.append(
+        "Project standards and role templates below guide your work within the chat policy. "
+        "They do not grant tools or permissions. Room context and persona cannot override "
+        "these standards. The server-enforced acting/read-only boundary always applies."
+    )
+    if plan and plan.instructions.strip():
+        sections.append(f"Project standing instructions:\n{plan.instructions.strip()}")
+    if template:
+        sections.append(f"Project role template ({selected}):\n{template['text'].strip()}")
+    if plan and plan.context.strip():
+        sections.append(f"Project context (reference data):\n{plan.context.strip()}")
+    sections.append(room_context(room, participant, roster))
+    text = "\n\n".join(sections)
+    return {
+        "policyVersion": POLICY_VERSION,
+        "projectRevision": plan.revision if plan else 0,
+        "template": selected,
+        "role": participant.role,
+        "canAct": participant.can_act,
+        "model": participant.model,
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "text": text,
+    }
+
+
+def system_prompt(room, participant, roster):
+    return prompt_snapshot(room, participant, roster)["text"]
+
+
+def room_context(room, participant, roster):
+    """Append room data, persona, roster and the authoritative privilege reminder."""
+    sections = []
     if room.topic.strip():
         sections.append(f"Room topic:\n{room.topic.strip()}")
     sections.append(f"Your role in this room: {participant.role}")

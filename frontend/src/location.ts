@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { isListOnly } from "./types";
 import type { LocationState } from "./types";
 
 function read(): LocationState {
@@ -17,25 +18,30 @@ function read(): LocationState {
               : "overview",
     newProject: params.get("new_project") === "true",
     section:
-      params.get("section") === "voice"
-        ? "voice"
-        : params.get("section") === "chatrooms"
-          ? "chatrooms"
-          : params.get("section") === "planning"
-            ? "planning"
-            : params.get("section") === "sessions"
-              ? "sessions"
-              : params.get("section") === "activity"
-                ? "activity"
-                : params.get("section") === "configuration"
-                  ? "configuration"
-                  : params.get("section") === "users"
-                    ? "users"
-                    : params.get("section") === "account"
-                      ? "account"
-                      : params.get("section") === "opencodes"
-                        ? "opencodes"
-                        : "tasks",
+      params.get("section") === "documentation"
+        ? "documentation"
+        : params.get("section") === "voice"
+          ? "voice"
+          : params.get("section") === "chatrooms"
+            ? "chatrooms"
+            : params.get("section") === "documents"
+              ? "documents"
+              : params.get("section") === "planning"
+                ? "planning"
+                : params.get("section") === "sessions"
+                  ? "sessions"
+                  : params.get("section") === "activity"
+                    ? "activity"
+                    : params.get("section") === "configuration"
+                      ? "configuration"
+                      : params.get("section") === "users"
+                        ? "users"
+                        : params.get("section") === "account"
+                          ? "account"
+                          : params.get("section") === "opencodes"
+                            ? "opencodes"
+                            : "tasks",
+    document: params.get("document") || "",
     worker: params.get("worker") || "",
     session: params.get("session") || "",
     filters: {
@@ -46,7 +52,7 @@ function read(): LocationState {
       ready: params.get("ready") || "",
     },
     view:
-      params.get("view") === "list" || params.get("status") === "cancelled"
+      params.get("view") === "list" || isListOnly(params.get("status") || "")
         ? "list"
         : "kanban",
     ordering: params.get("ordering") || "priority",
