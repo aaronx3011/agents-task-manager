@@ -4200,7 +4200,8 @@
                                                     "blocked",
                                                     "review",
                                                     "done",
-                                                    "cancelled"
+                                                    "cancelled",
+                                                    "removed"
                                                 ]
                                             },
                                             "q": {
@@ -6668,6 +6669,7 @@
                     "stop",
                     "reorder",
                     "remove",
+                    "reset",
                     "archive",
                     "pipe_create",
                     "pipe_approve",
@@ -6676,7 +6678,7 @@
                     "pipe_remove"
                 ],
                 "type": "string",
-                "description": "* `settings` - settings\n* `card` - card\n* `enqueue` - enqueue\n* `run` - run\n* `play` - play\n* `pause` - pause\n* `stop` - stop\n* `reorder` - reorder\n* `remove` - remove\n* `archive` - archive\n* `pipe_create` - pipe_create\n* `pipe_approve` - pipe_approve\n* `pipe_stop` - pipe_stop\n* `pipe_edit` - pipe_edit\n* `pipe_remove` - pipe_remove"
+                "description": "* `settings` - settings\n* `card` - card\n* `enqueue` - enqueue\n* `run` - run\n* `play` - play\n* `pause` - pause\n* `stop` - stop\n* `reorder` - reorder\n* `remove` - remove\n* `reset` - reset\n* `archive` - archive\n* `pipe_create` - pipe_create\n* `pipe_approve` - pipe_approve\n* `pipe_stop` - pipe_stop\n* `pipe_edit` - pipe_edit\n* `pipe_remove` - pipe_remove"
             },
             "OwnPasswordInputRequest": {
                 "type": "object",
@@ -7797,6 +7799,9 @@
                     },
                     "cancelled": {
                         "type": "integer"
+                    },
+                    "removed": {
+                        "type": "integer"
                     }
                 },
                 "required": [
@@ -7805,6 +7810,7 @@
                     "done",
                     "in_progress",
                     "pending",
+                    "removed",
                     "review"
                 ]
             },
@@ -7812,7 +7818,12 @@
                 "type": "object",
                 "properties": {
                     "status": {
-                        "$ref": "#/components/schemas/TaskStatusUpdateEnum"
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/StatusUpdateStatusEnum"
+                            }
+                        ],
+                        "description": "removed (any unfinished task) and pending (reopen a removed task) are operator-only and release the claim.\n\n* `in_progress` - in_progress\n* `blocked` - blocked\n* `review` - review\n* `done` - done\n* `cancelled` - cancelled\n* `removed` - removed\n* `pending` - pending"
                     },
                     "reason": {
                         "type": "string",
@@ -7826,6 +7837,19 @@
                 "required": [
                     "status"
                 ]
+            },
+            "StatusUpdateStatusEnum": {
+                "enum": [
+                    "in_progress",
+                    "blocked",
+                    "review",
+                    "done",
+                    "cancelled",
+                    "removed",
+                    "pending"
+                ],
+                "type": "string",
+                "description": "* `in_progress` - in_progress\n* `blocked` - blocked\n* `review` - review\n* `done` - done\n* `cancelled` - cancelled\n* `removed` - removed\n* `pending` - pending"
             },
             "Task": {
                 "type": "object",
@@ -8182,21 +8206,11 @@
                     "blocked",
                     "review",
                     "done",
-                    "cancelled"
+                    "cancelled",
+                    "removed"
                 ],
                 "type": "string",
-                "description": "* `pending` - Pending\n* `in_progress` - In progress\n* `blocked` - Blocked\n* `review` - Review\n* `done` - Done\n* `cancelled` - Cancelled"
-            },
-            "TaskStatusUpdateEnum": {
-                "enum": [
-                    "in_progress",
-                    "blocked",
-                    "review",
-                    "done",
-                    "cancelled"
-                ],
-                "type": "string",
-                "description": "* `in_progress` - in_progress\n* `blocked` - blocked\n* `review` - review\n* `done` - done\n* `cancelled` - cancelled"
+                "description": "* `pending` - Pending\n* `in_progress` - In progress\n* `blocked` - Blocked\n* `review` - Review\n* `done` - Done\n* `cancelled` - Cancelled\n* `removed` - Removed"
             },
             "Token": {
                 "type": "object",

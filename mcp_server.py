@@ -80,7 +80,7 @@ def get_overview() -> list[dict]:
 @mcp.tool()
 def list_tasks(
     project: str | None = None,
-    status: Literal["pending", "in_progress", "blocked", "review", "done", "cancelled"]
+    status: Literal["pending", "in_progress", "blocked", "review", "done", "cancelled", "removed"]
     | None = None,
     ready_only: bool = False,
     claimed_by: str | None = None,

@@ -1054,6 +1054,9 @@ kbd {
 .status-cancelled {
   color: #bb929b;
 }
+.status-removed {
+  color: #a39a86;
+}
 .status-dot {
   display: inline-block;
   width: 5px;

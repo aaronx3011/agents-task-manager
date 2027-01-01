@@ -52,6 +52,17 @@ local; the bridge authenticates to Django with its bound agent's key.
 4. Use `blocked` with a reason, `review` or `done` with a result summary, or
    release the task back to pending with handoff details.
 
+**`removed` status.** An operator can take any unfinished task out of the way
+(`POST /api/tasks/{id}/status` with `"removed"`, the task status picker, or
+removing its queue job). `removed` behaves like `pending` — unclaimed, not
+finished, claimable with `claim_task`, re-queueable from its planning card —
+but it is a separate status so it can be filtered (`?status=removed`, the
+"N removed · view list" link, MCP `list_tasks(status="removed")`) and
+`claim_next_task` never picks it automatically. Reopen it with `"pending"`.
+Only humans may set `removed`/`pending` through the status endpoint; agents get
+HTTP 403. Dependents of a removed task stay blocked (it is not `done`).
+Requires migration `0031`.
+
 The claiming agent controls owned task mutations; staff may override. Task
 heartbeats are independent of worker sync. Session idleness and accepted prompts
 do not mark tasks done. Execution attempts link tasks to create/prompt commands
@@ -194,7 +205,11 @@ and execution failures continue to invalidate workspace views immediately.
 
 The bridge negotiates a separate outbound `/ws/worker/` connection. It coalesces
 message events into live snapshots at 100 ms sampling intervals without writing
-message rows. Redis holds a 15-second live overlay shared across ASGI workers;
+message rows. Each snapshot carries the session's whole recent history, so a
+session is re-sent at most once per second while tokens stream; terminal,
+permission and question changes bypass that throttle. The server re-checks a
+live socket's worker/session authorization at most every `WORKER_LIVE_AUTH_TTL`
+seconds (default 15) instead of on every frame. Redis holds a 15-second live overlay shared across ASGI workers;
 single-process development uses bounded local memory. Snapshot sequence/epoch
 identity suppresses duplicate same-stream frames; this is latest-state delivery,
 not a durable event replay protocol. Cache expiry or socket gaps recover from
@@ -267,6 +282,48 @@ with CSRF; it provisions no agents, credentials or worker processes.
    any uncertain commands before continuing. Questions/permissions, blocked or
    review tasks, execution errors and overdue command acknowledgements pause the
    queue. Answer/resolve the issue, then press Play explicitly.
+
+### Queue control: never stuck
+
+The operator can always unblock a queue, whatever state the job is in and
+whether or not its worker is online. Deleting is archiving: nothing is erased,
+jobs become `cancelled` with an audit detail and tasks become `removed`.
+
+- **Remove** (every queued, running or failed job; `operation: "remove"`). Never-
+  delivered create/prompt commands are cancelled so an offline worker cannot start
+  them later; a known session is interrupted when its worker is reachable (the job
+  detail says when it was not); the execution attempt is closed so the task can be
+  launched again; an unfinished task becomes `removed`; a pipe stage stops its pipe.
+  A playing queue keeps playing and moves to the next job.
+- **Reset queue** (`operation: "reset"`) removes every queued, running and
+  queue-holding failed job at once and pauses the queue. Completed history stays.
+- **Archive** a card now removes its live work first instead of refusing.
+- **Stop current** before the session exists cancels the undelivered create
+  instead of refusing; only an in-flight create asks you to use Remove.
+- Setting a task to `removed` (or `cancelled`) drops its running job
+  automatically; failed jobs whose task is `removed` no longer hold Play.
+- When a playing queue cannot advance, the header shows **why** (`waiting_reason`
+  in the planning read model and `queue_summary`), for example
+  “Job #12 is waiting for worker X, which is offline (last seen 300s ago)”.
+
+The PM voice router's `remove_queued_job` stays limited to queued jobs on purpose
+(a misheard command must not kill running work). Source:
+`coordinator/services.py` (`_drop_planning_job`, `_reset_queue`,
+`planning_waiting_reason`); tests: `tests/test_queue_control.py`.
+
+### Worker liveness
+
+A worker is online while its last acknowledged sync is newer than
+`WORKER_OFFLINE_SECONDS` (default **45**, was 10). Queue dispatch additionally
+needs the bridge to report its local runtime and event stream connected.
+Diagnosis on 2027-01-01: the sync handler itself takes ~0.1 s, but syncs waited
+5–9 s behind live-snapshot traffic on two ASGI processes, so a 10 s threshold
+flapped workers offline and stranded queues. Fixes: 45 s threshold, per-session
+live snapshot throttling in the bridge, cached live authorization, and HTTP 413
+recovery in the bridge (it drops message histories, then the oldest events, and
+retries instead of re-sending a rejected batch forever). Every local worker
+(OpenCode, Codex, Claude) should run this repository's `bridge/`; see
+`bridge/README.md`.
 
 The queue is durable and advances during authenticated worker sync, including
 after browser closure or coordinator restarts. It needs an enabled connected

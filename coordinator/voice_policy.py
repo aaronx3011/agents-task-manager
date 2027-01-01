@@ -133,7 +133,15 @@ TOOL_SCHEMAS = {
             "status": field(
                 "string",
                 "Status filter; omit for all statuses.",
-                enum=["pending", "in_progress", "blocked", "review", "done", "cancelled"],
+                enum=[
+                    "pending",
+                    "in_progress",
+                    "blocked",
+                    "review",
+                    "done",
+                    "cancelled",
+                    "removed",
+                ],
             ),
             "q": field("string", "Search task titles/descriptions or numeric task ID."),
             "limit": field("integer", "Page size between1 and20; default10."),
