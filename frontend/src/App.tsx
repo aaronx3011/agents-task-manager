@@ -74,6 +74,7 @@ const ActivityPage = lazy(() => import("./ActivityPage"));
 const Planning = lazy(() => import("./Planning"));
 const ChatRooms = lazy(() => import("./ChatRooms"));
 const Documents = lazy(() => import("./Documents"));
+const Documentation = lazy(() => import("./Documentation"));
 const UsersPage = lazy(() =>
   import("./Users").then((module) => ({ default: module.UsersPage })),
 );
@@ -487,16 +488,14 @@ export default function App() {
                 </button>
               </>
             )}
-            <a
-              className="nav-link"
-              href="https://github.com/aaronx3011/agents-task-manager/issues/3"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              className={`nav-link ${location.section === "documentation" ? "active" : ""}`}
+              onClick={() =>
+                navigate({ section: "documentation", task: null }, true)
+              }
             >
-              <BookOpen size={16} />
-              Documentation
-              <ArrowUpRight size={13} />
-            </a>
+              <BookOpen size={16} /> Documentation
+            </button>
             <div className="user-bar">
               <button
                 className="user-bar-identity"
@@ -539,27 +538,29 @@ export default function App() {
               <span>Workspace</span>
               <ChevronRight size={13} />
               <strong>
-                {location.section === "voice"
-                  ? "Voice agent"
-                  : location.section === "chatrooms"
-                    ? "Chat rooms"
-                    : location.section === "documents"
-                      ? "Documents"
-                      : location.section === "planning"
-                        ? project?.name || "Project planning"
-                        : location.section === "opencodes"
-                          ? "Connected OpenCodes"
-                          : location.section === "sessions"
-                            ? "Sessions"
-                            : location.section === "activity"
-                              ? "Activity"
-                              : location.section === "configuration"
-                                ? "Configuration"
-                                : location.section === "users"
-                                  ? "Users & invites"
-                                  : location.section === "account"
-                                    ? "Account"
-                                    : project?.name || "All projects"}
+                {location.section === "documentation"
+                  ? "Documentation"
+                  : location.section === "voice"
+                    ? "Voice agent"
+                    : location.section === "chatrooms"
+                      ? "Chat rooms"
+                      : location.section === "documents"
+                        ? "Documents"
+                        : location.section === "planning"
+                          ? project?.name || "Project planning"
+                          : location.section === "opencodes"
+                            ? "Connected OpenCodes"
+                            : location.section === "sessions"
+                              ? "Sessions"
+                              : location.section === "activity"
+                                ? "Activity"
+                                : location.section === "configuration"
+                                  ? "Configuration"
+                                  : location.section === "users"
+                                    ? "Users & invites"
+                                    : location.section === "account"
+                                      ? "Account"
+                                      : project?.name || "All projects"}
               </strong>
             </div>
             <div className="topbar-actions">
@@ -672,6 +673,14 @@ export default function App() {
               </>
             )}
             <button
+              aria-pressed={location.section === "documentation"}
+              onClick={() =>
+                navigate({ section: "documentation", task: null }, true)
+              }
+            >
+              Documentation
+            </button>
+            <button
               aria-pressed={location.section === "account"}
               onClick={() => navigate({ section: "account", task: null }, true)}
             >
@@ -698,6 +707,16 @@ export default function App() {
               fallback={<Loading label="Opening chat rooms…" />}
             >
               <ChatRooms project={filters.project} canManage={canManage} />
+            </Suspense>
+          ) : location.section === "documentation" ? (
+            <Suspense
+              key="documentation"
+              fallback={<Loading label="Opening documentation…" />}
+            >
+              <Documentation
+                projects={data?.projects || []}
+                current={filters.project}
+              />
             </Suspense>
           ) : location.section === "documents" ? (
             <Suspense

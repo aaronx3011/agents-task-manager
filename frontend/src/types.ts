@@ -111,6 +111,7 @@ export interface LocationState {
     | "voice"
     | "chatrooms"
     | "documents"
+    | "documentation"
     | "activity"
     | "configuration"
     | "planning"
