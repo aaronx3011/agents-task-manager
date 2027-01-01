@@ -9,14 +9,12 @@
 }
 .docs-page header,
 .docs-library article,
-.docs-title,
-.docs-tools {
+.docs-title {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.docs-page header,
-.docs-tools {
+.docs-page header {
   flex-wrap: wrap;
 }
 .docs-page h1 {
@@ -67,66 +65,6 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.docs-tools {
-  justify-content: center;
-  gap: 4px;
-  font-size: 13px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 4px;
-}
-.docs-tools .icon-button {
-  width: 36px;
-  height: 36px;
-}
-.docs-tools .icon-button:disabled {
-  opacity: 0.35;
-}
-.docs-tools button:nth-of-type(3) {
-  margin-left: 12px;
-}
-.docs-viewport {
-  flex: 1;
-  min-height: 220px;
-  overflow: auto;
-  background: var(--raised);
-  padding: 12px;
-  scrollbar-gutter: stable;
-}
-.docs-sheet {
-  position: relative;
-  width: max-content;
-  margin: auto;
-  background: white;
-  box-shadow: var(--shadow);
-}
-.docs-sheet canvas {
-  display: block;
-}
-.docs-text {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  line-height: 1;
-  text-size-adjust: none;
-  --min-font-size: 1;
-}
-.docs-text :is(span, br) {
-  position: absolute;
-  white-space: pre;
-  color: transparent;
-  cursor: text;
-  transform-origin: 0 0;
-  font-size: calc(
-    var(--total-scale-factor) * var(--min-font-size) * var(--font-height)
-  );
-  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1))
-    scale(calc(1 / var(--min-font-size)));
-}
-.docs-text ::selection {
-  background: #337fff55;
-}
 @media (max-width: 600px) {
   .docs-page {
     padding-top: 12px;
@@ -135,16 +73,5 @@
   .docs-page h1 {
     width: 100%;
     font-size: 20px;
-  }
-  .docs-tools {
-    gap: 0;
-    font-size: 12px;
-  }
-  .docs-tools button:nth-of-type(3) {
-    margin-left: 2px;
-  }
-  .docs-viewport {
-    padding: 4px;
-    scrollbar-gutter: auto;
   }
 }
