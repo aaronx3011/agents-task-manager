@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 PROJECT = dict(slug="alpha", name="Alpha", kind="x", active_count=0, docs_path="")
+PROJECT_BETA = dict(slug="beta", name="Beta", kind="x", active_count=0, docs_path="")
 MODELS = [
     "accounts/fireworks/models/minimax-m3p1-flash",
     "accounts/fireworks/models/other-model",
@@ -135,7 +136,7 @@ def main():
         elif path == "/api/v1/dashboard/workspace":
             body = dict(
                 server_time="2026-11-25T00:00:00Z",
-                projects=[PROJECT],
+                projects=[PROJECT, PROJECT_BETA],
                 agents=[],
                 events=[],
                 total=0,
@@ -353,6 +354,18 @@ def main():
             view.get_by_role("button", name="Close room").click()
             expect(view.locator(".cr-composer")).to_have_count(0)
             expect(view.locator(".cr-bubble")).to_have_count(5)
+
+            # 7b. A clean Chat rooms URL offers a project selector for creation.
+            page.goto(f"{origin}/?section=chatrooms")
+            view = page.locator(".cr-workspace")
+            expect(view.locator(".cr-room").first).to_be_visible()
+            form = view.locator(".cr-new-room")
+            form.get_by_label("Project", exact=True).select_option("beta")
+            form.get_by_label("New room").fill("Clean URL room")
+            form.get_by_role("button", name="Create room").click()
+            created = [item for item in posted if item[0] == "create_room"][-1][1]
+            assert created == {"project": "beta", "name": "Clean URL room"}, created
+            assert "project=beta" in page.url, page.url
 
             # 8. A viewer reads the transcript but gets no write control at all.
             state["status"] = "open"

@@ -362,7 +362,7 @@
     flex: 0 0 190px;
   }
   .cr-new-room {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     align-items: end;
     padding: 0;
     border: 0;

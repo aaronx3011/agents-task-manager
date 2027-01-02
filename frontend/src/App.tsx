@@ -735,7 +735,12 @@ export default function App() {
               key="chatrooms"
               fallback={<Loading label="Opening chat rooms…" />}
             >
-              <ChatRooms project={filters.project} canManage={canManage} />
+              <ChatRooms
+                project={filters.project}
+                projects={directory?.projects || []}
+                canManage={canManage}
+                navigate={navigate}
+              />
             </Suspense>
           ) : location.section === "documentation" ? (
             <Suspense
