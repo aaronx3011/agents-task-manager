@@ -418,10 +418,17 @@ function ParticipantRail({
 
 export default function ChatRooms({
   project,
+  projects,
   canManage,
+  navigate,
 }: {
   project: string;
+  projects: { slug: string; name: string }[];
   canManage: boolean;
+  navigate: (
+    changes: Record<string, string | number | null>,
+    push?: boolean,
+  ) => void;
 }) {
   const client = useQueryClient();
   const [selected, setSelected] = useState<number | null>(null);
@@ -580,7 +587,7 @@ export default function ChatRooms({
             onSubmit={(event) => {
               event.preventDefault();
               if (!project) {
-                setError("Choose a project in the sidebar first");
+                setError("Choose a project for the new room");
                 return;
               }
               void (async () => {
@@ -600,6 +607,26 @@ export default function ChatRooms({
             }}
           >
             <label>
+              Project
+              <select
+                aria-label="Project"
+                onChange={(event) =>
+                  navigate({ project: event.target.value || null })
+                }
+                required
+                value={project}
+              >
+                <option value="">
+                  {projects.length ? "Choose a project" : "No projects yet"}
+                </option>
+                {projects.map((item) => (
+                  <option key={item.slug} value={item.slug}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
               New room
               <input
                 maxLength={120}
@@ -609,7 +636,10 @@ export default function ChatRooms({
                 value={newRoom}
               />
             </label>
-            <button className="button secondary" disabled={!newRoom}>
+            <button
+              className="button secondary"
+              disabled={!newRoom || !project}
+            >
               Create room
             </button>
           </form>
