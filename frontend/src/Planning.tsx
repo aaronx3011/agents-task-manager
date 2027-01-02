@@ -578,6 +578,11 @@ function ProjectPlanning({
             ? data.waiting_reason ||
               (active ? `Running: ${active.title}` : "Waiting for worker sync")
             : data.pause_reason || "Queue paused"}
+          {!data.playing && active?.session && (
+            <button className="link-button" onClick={() => session(active)}>
+              View paused session
+            </button>
+          )}
         </span>
         <fieldset className="role-fieldset" disabled={!canWrite}>
           <button

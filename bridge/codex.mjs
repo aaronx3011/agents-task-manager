@@ -6,6 +6,20 @@ import { once } from "node:events"
 import { CodexRPC } from "./codex-rpc.mjs"
 
 const PREVIEW_LIMIT = 6000
+const TEXT_LIMIT = 32000
+function transcript(value = "") {
+  const text = String(value ?? "")
+  if (text.length <= TEXT_LIMIT) return text
+  return text.slice(0, TEXT_LIMIT).replace(/[\uD800-\uDBFF]$/, "") + "\n\n[Message truncated by ATM]"
+}
+
+// Provider diagnostics may contain headers, prompts and raw response bodies.
+// Only retain the classification, including for an earlier error notification.
+function safetyBlock(error) {
+  return [error, error?.message, error?.additionalDetails, error?.codexErrorInfo, error?.code]
+    .some((value) => typeof value === "string" &&
+      /blocked.*safety|safety.*(?:block|policy|filter|check|violation)|content[_ -]?(?:filter|policy)|usage policies|cybersecurity risk/i.test(value))
+}
 const USAGE_REFRESH_MS = 60000
 const preview = (value) => String(value ?? "").slice(0, PREVIEW_LIMIT)
 const modelCard = (modelID) => ({ providerID: "openai", modelID })
@@ -14,9 +28,9 @@ const decisions = { once: ["accept"], always: ["acceptForSession"], reject: ["de
 function messagePart(item) {
   switch (item.type) {
     case "userMessage":
-      return { type: "text", text: preview(item.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n")) }
+      return { type: "text", text: transcript(item.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n")) }
     case "agentMessage":
-      return { type: "text", text: preview(item.text) }
+      return { type: "text", text: transcript(item.text) }
     case "reasoning":
       return { type: "reasoning", text: preview(item.summary?.join("\n")) }
     case "commandExecution":
@@ -46,6 +60,7 @@ export class CodexConnection {
     this.records = new Map()
     this.threads = new Map()
     this.active = new Map()
+    this.blockedTurns = new Map()
     this.loaded = new Set()
     this.history = new Map()
     this.pending = new Map()
@@ -230,14 +245,23 @@ export class CodexConnection {
         emit(`${resolved[1].kind}.replied`)
       }
     } else if (method === "turn/started") {
+      this.blockedTurns.delete(sessionID)
       this.active.set(sessionID, params.turn.id)
       emit("session.status", { status: { type: "busy" } })
+    } else if (method === "error" && !params.willRetry && params.turnId && safetyBlock(params.error)) {
+      this.blockedTurns.set(sessionID, params.turnId)
     } else if (method === "turn/completed") {
+      const blocked = safetyBlock(params.turn.error) ||
+        (params.turn.id && this.blockedTurns.get(sessionID) === params.turn.id)
+      this.blockedTurns.delete(sessionID)
       this.active.delete(sessionID)
       for (const [key, request] of this.pending) if (request.card.sessionID === sessionID) this.pending.delete(key)
       record.session.time.updated = Date.now()
       this.save()
-      if (params.turn.status === "failed") emit("session.error", { error: { message: "Codex turn failed" } })
+      if (params.turn.status === "failed") {
+        const message = blocked ? "Codex blocked this turn because of a provider safety policy." : "Codex turn failed."
+        emit("session.error", { error: { data: { message } } })
+      }
       emit("session.status", { status: { type: "idle" } })
     } else if (method === "item/started" || method === "item/completed") {
       this.putItem(sessionID, params.item)
@@ -245,7 +269,7 @@ export class CodexConnection {
       emit("message.part.updated")
     } else if (method === "item/agentMessage/delta" || method === "item/commandExecution/outputDelta") {
       const part = this.history.get(sessionID)?.get(params.itemId)?.parts[0]
-      if (part?.type === "text") part.text = preview(part.text + params.delta)
+      if (part?.type === "text" && part.text.length <= TEXT_LIMIT) part.text = transcript(part.text + params.delta)
       if (part?.type === "tool") part.state.output = preview(part.state.output + params.delta)
       if (part) emit("message.part.delta")
     }

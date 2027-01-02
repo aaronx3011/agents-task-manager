@@ -126,3 +126,5 @@ export interface LocationState {
   page: number;
   task: string;
 }
+
+export const AGENT_AWAY_MS = 5 * 60 * 1000;

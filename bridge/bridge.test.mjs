@@ -64,7 +64,7 @@ async function state(t) {
   return directory
 }
 
-async function localServer(t, { version = "1.18.32", onStream, history = [], title = "Fixture" } = {}) {
+async function localServer(t, { version = "1.18.32", onStream, onProvider, history = [], title = "Fixture" } = {}) {
   const calls = []
   const url = await serve(t, (request, response, body) => {
     const path = new URL(request.url, "http://fixture").pathname
@@ -77,7 +77,10 @@ async function localServer(t, { version = "1.18.32", onStream, history = [], tit
       return
     }
     if (path === "/global/health") return json(response, { version: typeof version === "function" ? version() : version })
-    if (path === "/provider") return json(response, { connected: ["p"], all: [{ id: "p", models: { m: { name: "Model" } } }] })
+    if (path === "/provider") {
+      if (onProvider) return onProvider(response)
+      return json(response, { connected: ["p"], all: [{ id: "p", models: { m: { name: "Model" } } }] })
+    }
     if (path === "/agent") return json(response, [
       { name: "build", description: "Default builder", mode: "primary", builtIn: true },
       { name: "plan", mode: "primary", builtIn: true },
@@ -109,6 +112,49 @@ async function worker(t, local, coordinatorURL, stateDirectory) {
   resources(t).handles.push(handle)
   return handle
 }
+
+test("stalled provider discovery does not block healthy syncs or duplicate catalog requests", async (t) => {
+  let providerResponse
+  const local = await localServer(t, { onProvider: (response) => { providerResponse = response } })
+  const uploads = []
+  const hub = await serve(t, (request, response, body) => {
+    const envelope = JSON.parse(body)
+    uploads.push(envelope)
+    json(response, ack(envelope))
+  })
+  await worker(t, local, hub, await state(t))
+  await until(() => providerResponse && uploads.length >= 2)
+  assert.ok(uploads.every((envelope) => envelope.meta.connected && envelope.meta.stream_connected))
+  assert.equal(local.calls.filter((call) => call.path === "/provider").length, 1)
+  json(providerResponse, { connected: ["p"], all: [{ id: "p", models: { m: { name: "Model" } } }] })
+  await until(() => uploads.some((envelope) => envelope.meta.models.some((model) => model.modelID === "m")))
+})
+
+test("failed catalog refresh retains known models without disconnecting or hot-looping", async (t) => {
+  let providers = 0
+  const local = await localServer(t, { onProvider: (response) => {
+    providers++
+    if (providers === 1) return json(response, { connected: ["p"], all: [{ id: "p", models: { m: { name: "Model" } } }] })
+    response.writeHead(503)
+    response.end()
+  } })
+  const uploads = []
+  const hub = await serve(t, (request, response, body) => {
+    const envelope = JSON.parse(body)
+    uploads.push(envelope)
+    json(response, ack(envelope))
+  })
+  await worker(t, local, hub, await state(t))
+  await until(() => uploads.some((envelope) => envelope.meta.models.length))
+  const now = Date.now.bind(Date)
+  t.mock.method(Date, "now", () => now() + 61000)
+  await until(() => providers === 2)
+  const afterFailure = uploads.length
+  await until(() => uploads.length >= afterFailure + 3)
+  assert.equal(providers, 2)
+  assert.ok(uploads.slice(afterFailure).every((envelope) =>
+    envelope.meta.connected && envelope.meta.error === "" && envelope.meta.models.some((model) => model.modelID === "m")))
+})
 
 test("all six mappings preserve directories/models, pending checks and local auth", async (t) => {
   const local = await localServer(t)

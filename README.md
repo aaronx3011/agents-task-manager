@@ -311,6 +311,16 @@ The PM voice router's `remove_queued_job` stays limited to queued jobs on purpos
 `coordinator/services.py` (`_drop_planning_job`, `_reset_queue`,
 `planning_waiting_reason`); tests: `tests/test_queue_control.py`.
 
+### Expired claims
+
+When a running job sends no heartbeat for 15 minutes its claim expires and the queue
+pauses with the reason. **Play** restores the claim for the same session; it does not
+start another one. A late report with the job's token restores it too and keeps the queue
+paused so the result can be checked. Recovery is refused if the task was released,
+removed, claimed by someone else or gained an unfinished prerequisite. A job waiting for
+an answered or open prompt is not expired while its worker keeps reporting it. Requires
+migration `0032` (`Task.expired_job`).
+
 ### Worker liveness
 
 A worker is online while its last acknowledged sync is newer than

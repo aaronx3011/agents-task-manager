@@ -584,6 +584,7 @@ kbd {
 }
 .filters-bar {
   display: flex;
+  flex-wrap: wrap;
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
@@ -623,6 +624,28 @@ kbd {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
+.applied-filters {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 8px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line-soft);
+}
+.applied-filters button {
+  min-height: 32px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.applied-filters .filter-chip span {
+  max-width: min(220px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.applied-filters .filter-chip:hover {
+  border-color: var(--accent);
+}
 .clear-filters {
   display: flex;
   align-items: center;
@@ -636,7 +659,7 @@ kbd {
 }
 .result-count {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1270,6 +1293,12 @@ kbd {
 .table-project {
   white-space: nowrap;
 }
+/* Leave the pager above the fixed Report button when it shares the list edge. */
+.app-shell:has(.report-task-bubble)
+  .workspace-content:not(:has(.activity-panel))
+  .list-view {
+  margin-bottom: max(44px, calc(24px + env(safe-area-inset-bottom)));
+}
 .list-pagination {
   display: flex;
   justify-content: space-between;
@@ -1888,9 +1917,6 @@ kbd {
   .search-box {
     width: 210px;
   }
-  .result-count {
-    display: none;
-  }
   .filters-bar select {
     max-width: 140px;
   }
@@ -2005,11 +2031,11 @@ kbd {
     display: none;
   }
   .filters-bar select {
-    flex: 1;
-    min-width: 80px;
+    flex: 1 1 30%;
+    min-width: 0;
     max-width: none;
-    width: 85px;
-    font-size: 10px;
+    padding: 5px;
+    font-size: 12px;
     min-height: 33px;
   }
   .filter-chip {

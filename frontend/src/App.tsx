@@ -6,7 +6,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   Activity,
   ArrowDownWideNarrow,
@@ -51,7 +55,7 @@ import { useLocationState } from "./location";
 import { useSessionLibrary } from "./session-library";
 import { TaskList } from "./TaskList";
 import { ModalBoundary } from "./ModalBoundary";
-import { isListOnly, LABELS, STATUSES } from "./types";
+import { AGENT_AWAY_MS, isListOnly, LABELS, STATUSES } from "./types";
 import type { Agent } from "./types";
 import {
   Age,
@@ -69,12 +73,12 @@ const TaskModal = lazy(() =>
 );
 const OpenCodes = lazy(() => import("./OpenCodes"));
 const VoiceAgent = lazy(() => import("./VoiceAgent"));
+const Documentation = lazy(() => import("./Documentation"));
 const Configuration = lazy(() => import("./Configuration"));
 const ActivityPage = lazy(() => import("./ActivityPage"));
 const Planning = lazy(() => import("./Planning"));
 const ChatRooms = lazy(() => import("./ChatRooms"));
 const Documents = lazy(() => import("./Documents"));
-const Documentation = lazy(() => import("./Documentation"));
 const UsersPage = lazy(() =>
   import("./Users").then((module) => ({ default: module.UsersPage })),
 );
@@ -116,7 +120,7 @@ function SearchBox({
       <input
         id="task-search"
         aria-label="Search tasks"
-        placeholder="Search tasks…"
+        placeholder="Title, description or #ID"
         value={draft}
         maxLength={300}
         onChange={(event) => setDraft(event.target.value)}
@@ -154,7 +158,7 @@ function AgentChip({
     first?.status === "in_progress" &&
     (unseen > 900000 ||
       (first.heartbeat_at && now - Date.parse(first.heartbeat_at) > 900000));
-  let label = unseen > 300000 ? "Away" : "Idle";
+  let label = unseen > AGENT_AWAY_MS ? "Away" : "Idle";
   if (first)
     label =
       first.status === "blocked"
@@ -163,7 +167,7 @@ function AgentChip({
           ? "In review"
           : overdue
             ? "Overdue"
-            : unseen > 300000
+            : unseen > AGENT_AWAY_MS
               ? "Quiet"
               : "Working";
   if (!agent.last_seen) label = first ? "Awaiting agent" : "Not seen";
@@ -233,6 +237,7 @@ export default function App() {
   const { filters } = location;
   const workspace = useQuery({
     queryKey: ["workspace", filters],
+    placeholderData: keepPreviousData,
     queryFn: () =>
       unwrap(
         api.GET("/api/v1/dashboard/workspace", {
@@ -240,7 +245,9 @@ export default function App() {
         }),
       ),
   });
-  const data = workspace.data;
+  // Keep the directory available while fetching, but never show stale task matches.
+  const directory = workspace.data;
+  const data = workspace.isPlaceholderData ? undefined : workspace.data;
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     savePreference("agent-ops-theme", theme);
@@ -299,8 +306,27 @@ export default function App() {
       setTrail((value) => value.slice(0, -1));
     }
   }
-  const project = data?.projects.find((item) => item.slug === filters.project);
-  const activeFilters = Object.values(filters).filter(Boolean).length;
+  const project = directory?.projects.find(
+    (item) => item.slug === filters.project,
+  );
+  const status = STATUSES.find((value) => value === filters.status);
+  const filterLabels = {
+    project: project?.name || filters.project,
+    claimed_by:
+      filters.claimed_by === "__unclaimed__"
+        ? "Unassigned"
+        : filters.claimed_by,
+    status: status ? LABELS[status] : filters.status,
+    ready:
+      filters.ready === "false"
+        ? "Not ready"
+        : filters.ready === "true"
+          ? "Ready only"
+          : filters.ready,
+    q: filters.q && `“${filters.q}”`,
+  };
+  const applied = Object.entries(filterLabels).filter(([, label]) => label);
+  const activeFilters = applied.length;
   const reset = () =>
     filter({
       project: null,
@@ -353,7 +379,10 @@ export default function App() {
             onClick={reset}
           >
             <LayoutGrid size={17} />
-            All tasks<span className="nav-count">{data?.total ?? "—"}</span>
+            All tasks
+            {!activeFilters && (
+              <span className="nav-count">{data?.total ?? "—"}</span>
+            )}
           </button>
           <button
             className={`nav-link ${location.section === "planning" ? "active" : ""}`}
@@ -410,7 +439,7 @@ export default function App() {
           >
             <Users size={17} />
             Agents
-            <span className="nav-count">{data?.agents.length ?? "—"}</span>
+            <span className="nav-count">{directory?.agents.length ?? "—"}</span>
           </button>
           <button
             className={`nav-link ${location.section === "activity" ? "active" : ""}`}
@@ -420,7 +449,7 @@ export default function App() {
             Activity{connection === "live" && <span className="tiny-dot" />}
           </button>
           <div className="nav-caption project-caption">
-            PROJECTS<span>{data?.projects.length || 0}</span>
+            PROJECTS<span>{directory?.projects.length || 0}</span>
             {canWrite && (
               <button
                 className="icon-button"
@@ -437,7 +466,7 @@ export default function App() {
             )}
           </div>
           <div className="project-navigation">
-            {data?.projects.map((item) => (
+            {directory?.projects.map((item) => (
               <button
                 key={item.slug}
                 className={`project-nav ${location.section === "planning" && filters.project === item.slug ? "selected" : ""}`}
@@ -714,7 +743,7 @@ export default function App() {
               fallback={<Loading label="Opening documentation…" />}
             >
               <Documentation
-                projects={data?.projects || []}
+                projects={directory?.projects || []}
                 current={filters.project}
               />
             </Suspense>
@@ -724,7 +753,7 @@ export default function App() {
               fallback={<Loading label="Opening documents…" />}
             >
               <Documents
-                projects={data?.projects || []}
+                projects={directory?.projects || []}
                 project={filters.project}
                 document={location.document}
                 canWrite={canWrite}
@@ -737,7 +766,7 @@ export default function App() {
               fallback={<Loading label="Opening planning…" />}
             >
               <Planning
-                projects={data?.projects || []}
+                projects={directory?.projects || []}
                 project={filters.project}
                 navigate={navigate}
                 openTask={openTask}
@@ -874,7 +903,7 @@ export default function App() {
                   onChange={(event) => filter({ project: event.target.value })}
                 >
                   <option value="">All projects</option>
-                  {data?.projects.map((item) => (
+                  {directory?.projects.map((item) => (
                     <option key={item.slug} value={item.slug}>
                       {item.name}
                     </option>
@@ -889,7 +918,7 @@ export default function App() {
                 >
                   <option value="">All agents</option>
                   <option value="__unclaimed__">Unassigned</option>
-                  {data?.agents.map((agent) => (
+                  {directory?.agents.map((agent) => (
                     <option key={agent.name} value={agent.name}>
                       {agent.name}
                     </option>
@@ -915,25 +944,44 @@ export default function App() {
                   ))}
                 </select>
                 <button
-                  className={`filter-chip ${filters.ready ? "enabled" : ""}`}
-                  aria-pressed={Boolean(filters.ready)}
+                  className={`filter-chip ${filters.ready === "true" ? "enabled" : ""}`}
+                  aria-pressed={filters.ready === "true"}
                   onClick={() =>
-                    filter({ ready: filters.ready ? null : "true" })
+                    filter({ ready: filters.ready === "true" ? null : "true" })
                   }
                 >
                   <Check size={12} />
                   Ready only
                 </button>
-                {activeFilters > 0 && (
-                  <button className="clear-filters" onClick={reset}>
-                    <X size={12} />
-                    Clear {activeFilters}
-                  </button>
-                )}
-                <span className="result-count">
-                  {data?.total ?? "—"} matching tasks
+                <span className="result-count" role="status">
+                  {workspace.isPlaceholderData
+                    ? "Updating…"
+                    : `${data?.total ?? "—"} matching ${data?.total === 1 ? "task" : "tasks"}`}
                 </span>
               </div>
+              {activeFilters > 0 && (
+                <div
+                  className="applied-filters"
+                  role="group"
+                  aria-label="Active filters"
+                >
+                  {applied.map(([key, label]) => (
+                    <button
+                      key={key}
+                      className="filter-chip enabled"
+                      title={label}
+                      aria-label={`Remove ${label}`}
+                      onClick={() => filter({ [key]: null })}
+                    >
+                      <span>{label}</span>
+                      <X size={13} />
+                    </button>
+                  ))}
+                  <button className="clear-filters" onClick={reset}>
+                    Clear all
+                  </button>
+                </div>
+              )}
               {agentsOpen && (
                 <div className="team-strip">
                   <span className="team-label">
@@ -941,7 +989,7 @@ export default function App() {
                     The team
                   </span>
                   <div className="team-agents">
-                    {data?.agents.map((agent) => (
+                    {directory?.agents.map((agent) => (
                       <AgentChip
                         key={agent.name}
                         agent={agent}
@@ -968,13 +1016,17 @@ export default function App() {
               )}
               <div className="content-summary">
                 <span>
-                  {location.view === "kanban" ? "Task board" : "All tasks"}
+                  {activeFilters
+                    ? "Matching tasks"
+                    : location.view === "kanban"
+                      ? "Task board"
+                      : "All tasks"}
                   <span className="count-bubble">{data?.total ?? "—"}</span>
                 </span>
                 <div>
                   <span className="summary-ready">
                     <span className="tiny-dot" />
-                    {data?.ready_count || 0} ready
+                    {data?.ready_count ?? "—"} ready
                   </span>
                   <span className="summary-note">
                     {location.view === "kanban"
@@ -1018,7 +1070,7 @@ export default function App() {
               )}
               <div className="workspace-content">
                 <div className="primary-content">
-                  {workspace.isLoading ? (
+                  {workspace.isLoading || workspace.isPlaceholderData ? (
                     <Loading />
                   ) : workspace.error ? (
                     <ErrorState
@@ -1119,7 +1171,7 @@ export default function App() {
         </main>
         {canWrite && (
           <ReportTask
-            projects={data?.projects || []}
+            projects={directory?.projects || []}
             project={filters.project}
             pmAvailable={canManage}
           />

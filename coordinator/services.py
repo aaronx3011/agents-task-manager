@@ -2,6 +2,7 @@ import hashlib
 import json
 import secrets
 import uuid
+from datetime import timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from django.apps import apps
@@ -241,6 +242,7 @@ def set_claim(task, agent):
     ).update(
         status=Task.Status.IN_PROGRESS,
         claimed_by=agent,
+        expired_job=None,
         claimed_at=now,
         heartbeat_at=now,
         updated_at=now,
@@ -339,6 +341,7 @@ def update_status(
     if status == Task.Status.IN_PROGRESS and task.claimed_by_id is None:
         raise TaskError("In-progress tasks require a claiming agent", 400)
     previous = task.status
+    task.expired_job = None
     task.status = status
     task.blocked_reason = reason if status == Task.Status.BLOCKED else ""
     task.result_summary = result_summary
@@ -392,6 +395,8 @@ def _operator_set_unclaimed(task_id, status, reason, human_actor):
 
 def _set_unclaimed_status(task, status, message, human_actor):
     previous = task.status
+    # A deliberate removal or reopening is final: no late job may reclaim the task.
+    task.expired_job = None
     task.status = status
     task.claimed_by = task.claimed_at = task.heartbeat_at = None
     task.blocked_reason = ""
@@ -406,7 +411,8 @@ def _set_unclaimed_status(task, status, message, human_actor):
     )
 
 
-def clear_claim(task, agent, reason, actor_user=None):
+def clear_claim(task, agent, reason, actor_user=None, *, expired_job=None):
+    task.expired_job = expired_job
     task.status = Task.Status.PENDING
     task.claimed_by = task.claimed_at = task.heartbeat_at = None
     task.blocked_reason = ""
@@ -439,14 +445,60 @@ def add_note(agent, task_id, message, human_actor=None, *, allow_unstarted=False
     return task
 
 
+def _claim_timeout_reason(task):
+    return (
+        f"Task #{task.pk} timed out. Check the session, then press Play to "
+        "restore its claim without starting another session."
+    )
+
+
+def _save_claim_pause(plan, reason):
+    _pause_planning(plan, reason)
+    plan.revision += 1
+    plan.save(update_fields=["playing", "pause_reason", "revision"])
+    transaction.on_commit(
+        lambda: dispatch_notification("planning.changed", subject="planning"), robust=True
+    )
+
+
 @retry_sqlite
 @transaction.atomic
 def release_stale_tasks(minutes=15):
     if minutes < 1:
         raise ValueError("minutes must be at least 1")
     count = 0
+    cutoff = timezone.now() - timedelta(minutes=minutes)
     for task in locked(Task.objects.stale(minutes), skip_locked=True):
-        clear_claim(task, task.claimed_by, f"No heartbeat for {minutes} min")
+        job = (
+            PlanningJob.objects.filter(
+                status="running", attempt__task=task, attempt__owner_id=task.claimed_by_id
+            )
+            .select_related("attempt")
+            .first()
+        )
+        if job:
+            # Queue writers lock plan before task. Never wait on a plan while
+            # holding a task lock. A busy queue can be checked on the next sweep.
+            plan = locked(ProjectPlan.objects.filter(pk=job.plan_id), skip_locked=True).first()
+            if not plan or not plan.jobs.filter(pk=job.pk, status="running").exists():
+                continue
+        # A complete snapshot resolves a prompt. Allow a heartbeat window to resume,
+        # but never let a disconnected bridge's abandoned prompt pin a claim forever.
+        if (
+            job
+            and job.attempt.remote_session_id
+            and PendingInteraction.objects.filter(
+                worker_id=job.worker_id,
+                remote_session_id=job.attempt.remote_session_id,
+                last_seen_at__gte=cutoff,
+            )
+            .filter(Q(resolved_at=None) | Q(resolved_at__gte=cutoff))
+            .exists()
+        ):
+            continue
+        clear_claim(task, task.claimed_by, f"No heartbeat for {minutes} min", expired_job=job)
+        if job:
+            _save_claim_pause(plan, _claim_timeout_reason(task))
         count += 1
     return count
 
@@ -518,7 +570,14 @@ def admin_save_task(instance, changed_fields, dependencies, username):
         for field in Task._meta.concrete_fields:
             if field.name in changed_fields:
                 setattr(task, field.attname, getattr(instance, field.attname))
-    if task.status in {Task.Status.PENDING, Task.Status.DONE, Task.Status.CANCELLED}:
+    if not creating and before["status"] != task.status:
+        task.expired_job = None
+    if task.status in {
+        Task.Status.PENDING,
+        Task.Status.DONE,
+        Task.Status.CANCELLED,
+        Task.Status.REMOVED,
+    }:
         task.claimed_by = None
     if task.claimed_by_id is None:
         task.claimed_at = task.heartbeat_at = None
@@ -531,7 +590,9 @@ def admin_save_task(instance, changed_fields, dependencies, username):
     validate_status_details(task.status, task.blocked_reason, task.result_summary)
     task.full_clean(exclude=["depends_on"])
     task.save()
-    if task.status == Task.Status.CANCELLED:
+    if task.status in {Task.Status.CANCELLED, Task.Status.REMOVED} and (
+        creating or before["status"] != task.status
+    ):
         _cancel_task_queue(task, None, username)
     if creating or "depends_on" in changed_fields:
         validate_dependencies(task.pk, dependencies)
@@ -1444,6 +1505,11 @@ def mutate_planning(project, actor, data):
             )
         if not plan.jobs.filter(status__in=["queued", "running"]).exists():
             raise TaskError("Add tasks to the queue before pressing Play", 409)
+        running = plan.jobs.filter(status="running").select_related("attempt").first()
+        if running and running.attempt_id:
+            task = get_locked(running.attempt.task_id)
+            if task.expired_job_id == running.pk:
+                _recover_planning_claim(running, task, human_actor=actor)
         plan.playing = True
         plan.pause_reason = ""
     elif operation in {"pause", "stop"}:
@@ -1993,7 +2059,7 @@ def _cancel_task_queue(task, agent=None, actor=None):
     """Caller holds plan then task locks. Running work requires explicit Stop."""
     for job in PlanningJob.objects.filter(card__task=task, status="queued"):
         job.status = "cancelled"
-        job.detail = f"Task #{task.pk} cancelled; queued execution invalidated"
+        job.detail = f"Task #{task.pk} {task.status}; queued execution invalidated"
         job.completed_at = timezone.now()
         job.save(update_fields=["status", "detail", "completed_at"])
         ProjectPlan.objects.filter(pk=job.plan_id).update(revision=F("revision") + 1)
@@ -2988,6 +3054,8 @@ def _planning_prompt_text(job, task, report_token, handoffs, pipe_section=""):
         "Do not claim a different task. Use the task-coordinator report_planning_job tool "
         f"with job_id={job.pk}, token={report_token}. This token is scoped to this job only. "
         "Call it with status=heartbeat every 2–5 minutes. "
+        "Use the session question tool when waiting for a human. After a timeout, report "
+        "with the same token. If ownership changed, stop and ask the operator to reconcile. "
         "When work and verification succeed, explicitly call it with status=done "
         "and a concrete summary/handoff. If blocked, use status=blocked with a summary; "
         "if review is required, use status=review with a summary. "
@@ -3052,6 +3120,8 @@ def _advance_planning(plan, worker):
             # The operator removed/cancelled the task: drop its job, keep the queue moving.
             _drop_planning_job(plan, job, job.actor, f"task was {task.status}", touch_task=False)
             job.refresh_from_db()
+        elif task.expired_job_id == job.pk and task.status == Task.Status.PENDING:
+            _pause_planning(plan, _claim_timeout_reason(task))
         elif task.status != Task.Status.IN_PROGRESS or task.claimed_by_id != attempt.owner_id:
             reason = task.blocked_reason or f"Task is {task.status}; resolve it before resuming"
             if not _handle_pipe_failure(plan, job, reason):
@@ -3077,7 +3147,8 @@ def _advance_planning(plan, worker):
             ).exists()
         ):
             _pause_planning(
-                plan, "Task needs your input. Open its session, answer, then press Play."
+                plan,
+                f"Task #{task.pk} needs your input. Open its session, answer, then press Play.",
             )
         elif not attempt.prompt_command_id and attempt.remote_session_id:
             session = WorkerSession.objects.filter(
@@ -3227,11 +3298,28 @@ def tick_planning_queues(worker):
             plan.save(update_fields=["playing", "pause_reason", "revision"])
 
 
+def _recover_planning_claim(job, task, *, reporter=None, human_actor=None):
+    """Caller holds the plan and task locks. Never reverse a deliberate release."""
+    owner = job.attempt.owner
+    if task.expired_job_id != job.pk or not task.is_ready or not owner.is_active:
+        raise TaskError(
+            "Cannot restore this claim. Check ownership and dependencies in Planning.", 409
+        )
+    set_claim(task, owner)
+    log_human(
+        task,
+        TaskEvent.Type.NOTE,
+        reporter,
+        f"Planning job {job.pk} restored expired claim for {owner.name}",
+        human_actor,
+    )
+
+
 @retry_sqlite
 @transaction.atomic
 def report_planning_job(reporter, job_id, token, status, summary=""):
     # Lock order is plan -> task, matching queue orchestration. A job capability
-    # delegates only reporting, never task ownership or other coordinator access.
+    # can restore only its own expired claim, always for the original worker.
     job = PlanningJob.objects.filter(pk=job_id).first()
     if (
         not job
@@ -3241,13 +3329,18 @@ def report_planning_job(reporter, job_id, token, status, summary=""):
         )
     ):
         raise TaskError("Unknown job or invalid report token", 404)
-    locked(ProjectPlan.objects.filter(pk=job.plan_id)).get()
+    plan = locked(ProjectPlan.objects.filter(pk=job.plan_id)).get()
     job.refresh_from_db()
     if job.status != "running" or not job.attempt_id:
         raise TaskError("Job is not running", 409)
     task = get_locked(job.attempt.task_id)
-    if task.claimed_by_id != job.attempt.owner_id:
-        raise TaskError("Job no longer owns this task", 409)
+    if task.expired_job_id == job.pk:
+        _recover_planning_claim(job, task, reporter=reporter)
+        _save_claim_pause(
+            plan, f"Task #{task.pk} reported after timeout. Check the result before resuming."
+        )
+    elif task.claimed_by_id != job.attempt.owner_id:
+        raise TaskError("Job no longer owns this task. Check its assignment in Planning.", 409)
     if status == "heartbeat":
         heartbeat(job.attempt.owner, task.pk)
     else:

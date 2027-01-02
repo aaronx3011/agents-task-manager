@@ -86,8 +86,28 @@ def list_tasks(
     claimed_by: str | None = None,
     limit: int = 100,
     offset: int = 0,
+    q: str | None = None,
+    ordering: Literal[
+        "priority",
+        "-priority",
+        "title",
+        "-title",
+        "project",
+        "-project",
+        "status",
+        "-status",
+        "claimed_by",
+        "-claimed_by",
+        "updated_at",
+        "-updated_at",
+    ] = "priority",
 ) -> dict:
-    """List tasks; returns count and a page of items. Use offset to retrieve further pages."""
+    """List tasks with count and paginated items. Use offset for the next page.
+
+    q searches title and description (up to 300 characters). A number or #123 also
+    matches that ID. Use get_task for an exact ID lookup. Set claimed_by to
+    "__unclaimed__" for unassigned tasks. Use ordering="-updated_at" for latest first.
+    """
     params = {"limit": limit, "offset": offset}
     if project is not None:
         params["project"] = project
@@ -95,6 +115,10 @@ def list_tasks(
         params["status"] = status
     if claimed_by is not None:
         params["claimed_by"] = claimed_by
+    if q is not None:
+        params["q"] = q
+    if ordering != "priority":
+        params["ordering"] = ordering
     if ready_only:
         params["ready"] = "true"
     return call("GET", "tasks", params=params)
@@ -440,6 +464,8 @@ def report_planning_job(
 
     Use heartbeat every 2–5 minutes. The token permits reporting only this job,
     even when the local MCP agent differs from the worker's task owner.
+    After a timeout, a report can restore this running job's claim if the task
+    remains ready and unassigned. On an ownership conflict, check Planning.
     """
     return call(
         "POST",

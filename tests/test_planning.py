@@ -2,6 +2,7 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 
 import pytest
@@ -11,7 +12,15 @@ from django.test import Client
 from django.utils import timezone
 
 from coordinator import services
-from coordinator.models import Agent, PlanningCard, PlanningJob, ProjectPlan, Task, WorkerCommand
+from coordinator.models import (
+    Agent,
+    PendingInteraction,
+    PlanningCard,
+    PlanningJob,
+    ProjectPlan,
+    Task,
+    WorkerCommand,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -465,7 +474,13 @@ def test_question_pauses_queue_and_requires_explicit_resume(setup, agent_clients
     assert response.status_code == 200, response.content
     plan.refresh_from_db()
     assert not plan.playing and "input" in plan.pause_reason
+    old = timezone.now() - timedelta(minutes=16)
+    Task.objects.update(heartbeat_at=old)
+    assert services.release_stale_tasks() == 0
     sync(agent_clients[0])
+    assert services.release_stale_tasks() == 0
+    PendingInteraction.objects.update(last_seen_at=old, resolved_at=old)
+    assert services.release_stale_tasks() == 1
     assert not ProjectPlan.objects.get(pk=plan.pk).playing
 
 
@@ -731,3 +746,70 @@ def test_invalid_handoff_mode_is_rejected_for_project_and_card(setup):
     assert rejected.status_code == 400
     c.refresh_from_db()
     assert c.handoff_mode == ""
+
+
+def expired_job(setup, client):
+    _, command = start(setup, client, count=1)
+    accept(client, command)
+    job = PlanningJob.objects.get(status="running")
+    Task.objects.filter(pk=job.attempt.task_id).update(
+        heartbeat_at=timezone.now() - timedelta(minutes=16)
+    )
+    assert services.release_stale_tasks() == 1
+    return job
+
+
+@pytest.mark.parametrize("status", ["heartbeat", "done", "blocked", "review"])
+def test_expired_job_recovers_only_its_own_claim(setup, agent_clients, status):
+    job = expired_job(setup, agent_clients[0])
+    url = f"/api/planning/jobs/{job.pk}/report"
+    task = job.attempt.task
+
+    def report(key):
+        return agent_clients[1].post(
+            url,
+            {"token": key, "status": status, "summary": "Checked"},
+            content_type="application/json",
+        )
+
+    assert report("x" * 43).status_code == 404
+    task.refresh_from_db()
+    assert task.is_ready
+    assert report(token(job)).status_code == 200
+    task.refresh_from_db()
+    assert task.expired_job_id is None
+    assert task.status == ("in_progress" if status == "heartbeat" else status)
+    if status != "done":
+        assert task.claimed_by_id == job.attempt.owner_id
+    assert (
+        task.events.filter(event_type="note", message__contains="restored expired claim").count()
+        == 1
+    )
+
+
+def test_expired_report_cannot_steal_or_reverse_release(setup, agent_clients):
+    job = expired_job(setup, agent_clients[0])
+    task = job.attempt.task
+    other = Agent.objects.exclude(pk=job.attempt.owner_id).first()
+    services.claim_task(other, task.pk)
+    for expected in (other, None):
+        response = agent_clients[1].post(
+            f"/api/planning/jobs/{job.pk}/report",
+            {"token": token(job), "status": "done", "summary": "Late"},
+            content_type="application/json",
+        )
+        assert response.status_code == 409
+        task.refresh_from_db()
+        assert task.claimed_by == expected
+        if expected:
+            services.release_task(other, task.pk, "Returning to queue")
+
+
+def test_expired_report_respects_new_dependencies(setup, agent_clients):
+    job = expired_job(setup, agent_clients[0])
+    task = job.attempt.task
+    task.depends_on.add(Task.objects.create(project=task.project, title="Prerequisite"))
+    with pytest.raises(services.TaskError, match="dependencies"):
+        services.report_planning_job(job.attempt.owner, job.pk, token(job), "heartbeat")
+    task.refresh_from_db()
+    assert task.claimed_by_id is None
